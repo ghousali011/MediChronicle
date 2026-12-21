@@ -99,3 +99,7 @@ The patient experience lives in app/, administration in app/admin and temporary 
 Check the Production deployment's APP_URL against the origin in the browser address bar. Set the value to the full HTTPS origin only. Redeploy after changing environment settings. A trailing slash, surrounding whitespace and a matching pair of quotes are normalized. When APP_URL is empty in Vercel Production, the app uses the platform-provided VERCEL_PROJECT_PRODUCTION_URL if available. For a custom domain, set APP_URL explicitly.
 
 Use the site's canonical domain for sign-in. A preview URL or alternate domain will fail the origin check when it differs from the configured site. Requests still require the X-MC header. A signed-out POST to /api/me with the correct headers returns 401 and "Sign in to continue" after the request passes origin and database rate-limit checks.
+
+### Checking Gemini chat
+
+Under **Gemini API keys → Model routing**, select an enabled model in the Chat column. Patient questions and shared questions use this route (recorded as Question in AI usage). Summaries and document extraction have separate assignments. **Test chat route** sends a synthetic question through the current global key pool with the same structured response format used by chat. It uses quota and can trigger normal retries and cooldowns. Check AI usage for the actual model, key and outcome. Saving settings still makes no provider requests.

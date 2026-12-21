@@ -24,6 +24,12 @@ global.fetch = async (url, options) => {
     });
   const key = options.headers["x-goog-api-key"];
   const body = options.body;
+  const generation = JSON.parse(body).generationConfig;
+  if (
+    !body.includes("inlineData") &&
+    generation.responseSchema?.properties?.sources?.items?.type !== "INTEGER"
+  )
+    return Response.json({}, { status: 400 });
   if (body.includes("Connection check.")) {
     if (url.includes("gemini-denied:"))
       return Response.json({ error: { message: key } }, { status: 403 });
@@ -33,13 +39,39 @@ global.fetch = async (url, options) => {
       candidates: [
         {
           finishReason: "STOP",
-          content: { parts: [{ text: JSON.stringify({ ok: true }) }] },
+          content: {
+            parts: [
+              {
+                text: JSON.stringify(
+                  body.includes("inlineData")
+                    ? { ok: true }
+                    : { answer: "ok", sources: [] },
+                ),
+              },
+            ],
+          },
         },
       ],
     });
   }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
+  if (url.endsWith("/gemini-other:generateContent")) {
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              { thought: true, text: "private reasoning" },
+              { text: '{"answer":"Alternate ' },
+              { text: 'model reply","sources":["1",1,900]}' },
+            ],
+          },
+        },
+      ],
+    });
+  }
   if (body.includes("first question")) preferred = key;
   if (body.includes("quota question") && preferred === key)
     return Response.json({}, { status: 429 });

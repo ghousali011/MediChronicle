@@ -82,6 +82,12 @@ export default function Shared() {
           }}
         >
           <h3>Gemini • Selected records only</h3>
+          {has("Questions") && (
+            <>
+              <input name="question" placeholder="Ask about these records" />
+              <button disabled={busy}>Ask Gemini</button>
+            </>
+          )}
           {has("Summary") && (
             <>
               <select name="specialty">
@@ -99,12 +105,6 @@ export default function Shared() {
               <button id="summary" disabled={busy}>
                 Generate summary
               </button>
-            </>
-          )}
-          {has("Questions") && (
-            <>
-              <input name="question" placeholder="Ask about these records" />
-              <button disabled={busy}>Ask Gemini</button>
             </>
           )}
           {answer && (

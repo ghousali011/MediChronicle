@@ -91,9 +91,47 @@ export async function discover(encrypted: string) {
   );
   return available;
 }
+// The connection test and real chat use the same structured response contract.
+const chatConfig = {
+  responseMimeType: "application/json",
+  responseSchema: {
+    type: "OBJECT",
+    properties: {
+      answer: { type: "STRING" },
+      sources: { type: "ARRAY", items: { type: "INTEGER" } },
+    },
+    required: ["answer", "sources"],
+  },
+};
+const chatReply = z.object({
+  answer: z.string().trim().min(1),
+  sources: z
+    .array(
+      z
+        .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+        .pipe(z.number().int().positive()),
+    )
+    .nullish()
+    .transform((v) => [...new Set(v ?? [])]),
+});
+function responseJson(candidate: {
+  content?: { parts?: { text?: string; thought?: boolean }[] };
+}) {
+  const text =
+    candidate.content?.parts
+      ?.filter((p) => !p.thought && typeof p.text === "string")
+      .map((p) => p.text)
+      .join("")
+      .trim() ?? "";
+  return JSON.parse(text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
+}
 export async function probe(encrypted: string, model: string, image = false) {
   const parts: unknown[] = [
-    { text: 'Connection check. Return only the JSON object {"ok":true}.' },
+    {
+      text: !image
+        ? 'Connection check. Return {"answer":"ok","sources":[]} as JSON.'
+        : 'Connection check. Return only the JSON object {"ok":true}.',
+    },
   ];
   if (image)
     parts.push({
@@ -107,7 +145,9 @@ export async function probe(encrypted: string, model: string, image = false) {
     modelName.parse(model) + ":generateContent",
     {
       contents: [{ role: "user", parts }],
-      generationConfig: { responseMimeType: "application/json" },
+      generationConfig: image
+        ? { responseMimeType: "application/json" }
+        : chatConfig,
     },
   );
   const candidate = response.candidates?.[0];
@@ -118,7 +158,8 @@ export async function probe(encrypted: string, model: string, image = false) {
   );
   let ok = false;
   try {
-    ok = JSON.parse(candidate.content.parts.at(-1).text).ok === true;
+    const parsed = responseJson(candidate);
+    ok = image ? parsed.ok === true : chatReply.safeParse(parsed).success;
   } catch {}
   check(ok, failures.malformed, 422);
 }
@@ -129,12 +170,15 @@ export async function generate(
   input: unknown,
   file?: { mimeType: string; data: string },
 ) {
+  const taskLabel = task === "Question" ? "Chat" : task;
   const cfg = await settings(),
     model = modelName.parse(cfg.mapping[task]),
     scope = task + "/" + model;
   check(
     cfg.models.includes(model),
-    "The model assigned to " + task + " is disabled. Check Gemini routing.",
+    "The model assigned to " +
+      taskLabel +
+      " is disabled. Check Gemini routing.",
     503,
   );
   const permitted = await db.apiKey.findMany({
@@ -142,7 +186,7 @@ export async function generate(
   });
   check(
     permitted.length,
-    "No enabled Gemini key has permission for the " + task + " model.",
+    "No enabled Gemini key has permission for the " + taskLabel + " model.",
     503,
   );
   const keys = permitted.filter(
@@ -159,7 +203,7 @@ export async function generate(
     ? "Transcribe only visible facts. Return JSON with string or null fields " +
       [...fields[task], "Date", "OCR", "Uncertainty"].join(", ") +
       ". Preserve verbatim OCR. Use YYYY-MM-DD for the document Date and Follow-up when known. Include any other visible clinical details in Notes. Null if unclear. Flag uncertain fields. Never guess names or doses. Medicines as lines with brand, generic, strength, dose, frequency, duration and route. Results as lines with test, value, unit, range and only explicitly printed flags."
-    : "Answer only from provided history. Say when unavailable. Distinguish prescribed from taken, reported from documented and verified. Cite [source] numbers and dates. For summaries group findings, allergies, medicines and gaps. Return JSON {answer:string,sources:number[]}.";
+    : "Answer only from provided history. Say when unavailable. Distinguish prescribed from taken, reported from documented and verified. Cite [source] numbers and dates. For summaries group findings, allergies, medicines and gaps. Return JSON with a nonempty answer string and sources containing only integer source numbers from records. Use an empty array for profile-only or unavailable information.";
   for (let retry = 0; keys.length && retry < 6; retry++) {
     const preferred = keys.findIndex((k) => k.id === pref?.key);
     const [k] = keys.splice(
@@ -196,10 +240,9 @@ export async function generate(
               ],
             },
           ],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: "application/json",
-          },
+          generationConfig: file
+            ? { temperature: 0, responseMimeType: "application/json" }
+            : chatConfig,
         }),
       });
       const body = await r.json().catch(() => ({}));
@@ -213,7 +256,7 @@ export async function generate(
           !body.promptFeedback?.blockReason
         ) {
           outcome = "malformed";
-          const parsed = JSON.parse(candidate.content.parts.at(-1).text);
+          const parsed = responseJson(candidate);
           if (file) {
             const shape = Object.fromEntries(
               [...fields[task], "Date", "OCR", "Uncertainty"].map((f) => [
@@ -227,13 +270,7 @@ export async function generate(
             );
             result = z.object(shape).parse(parsed);
             if (!result.OCR) throw Error();
-          } else
-            result = z
-              .object({
-                answer: z.string().min(1),
-                sources: z.array(z.number().int().positive()),
-              })
-              .parse(parsed);
+          } else result = chatReply.parse(parsed);
           outcome = "success";
         }
       }

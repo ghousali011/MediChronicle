@@ -51,6 +51,7 @@ export async function POST(
         "suspend",
         "discoverModels",
         "testKey",
+        "testChat",
         "addKey",
         "deleteKey",
         "updateKey",

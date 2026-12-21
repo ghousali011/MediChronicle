@@ -13,7 +13,7 @@ Registration now requires SMTP and migration 002_pending_registration. Existing 
 
 ## Validation and deployment
 
-Production build and TypeScript passed. Node reported 15 passing tests including the parent integration test and 14 subtests. PostgreSQL and application routes were real. Verification and password reset used a local SMTP server. Live provider delivery remains unverified. The suite passed with real local files and again with simulated R2. Gemini was simulated in both runs. Chromium smoke testing covered email-first registration, sign-in with a six-character password, visit creation, timeline, mobile QR creation and revocation. Admin provisioning and generation of both PDF fixtures succeeded.
+Production build and TypeScript passed. Node reported 16 passing tests including the parent integration test and 15 subtests. PostgreSQL and application routes were real. Verification and password reset used a local SMTP server. Live provider delivery remains unverified. The suite passed with real local files and again with simulated R2. Gemini was simulated in both runs. Chromium smoke testing covered email-first registration, sign-in with a six-character password, visit creation, timeline, mobile QR creation and revocation. Admin provisioning and generation of both PDF fixtures succeeded.
 
 Local PostgreSQL was exercised using the checked-in SQL directly. The Prisma engine host returned HTTP 403 in this workspace. Prisma Client generation used the JavaScript client and PostgreSQL adapter. Native prisma migrate deploy remains unverified. No Vercel deployment has been performed.
 

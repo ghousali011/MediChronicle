@@ -493,6 +493,34 @@ export default function Gemini({
           Choose one model per task. Changes save immediately, even during
           cooldown. Requests need an eligible key to run.
         </p>
+        <div className="spread line">
+          <div>
+            <strong>Chat · {config.mapping.Question}</strong>
+            <p>
+              {!config.models.includes(config.mapping.Question)
+                ? "Model disabled"
+                : available(config.mapping.Question).length +
+                  " eligible keys"}{" "}
+              · Test uses synthetic history and consumes quota.
+            </p>
+          </div>
+          <button
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                window.scrollTo(0, 0);
+                try {
+                  const r = await api("testChat");
+                  set(r.message);
+                } finally {
+                  await load();
+                }
+              })
+            }
+          >
+            Test chat route
+          </button>
+        </div>
         {blocked.length > 0 && (
           <div className="notice">
             Needs attention • {blocked.map((t) => names[t]).join(", ")}. Enable

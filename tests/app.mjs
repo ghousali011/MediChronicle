@@ -588,6 +588,52 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "both chat paths and the admin diagnostic follow a reassigned Chat model",
+    async () => {
+      const { config, keys } = await admin("overview");
+      const alternate = keys.find((k) => k.label === "excluded");
+      const update = {
+        ...config,
+        mapping: { ...config.mapping, Question: "gemini-other" },
+      };
+      await admin("configure", { data: update });
+      await admin("testChat", {}, 503);
+      await admin("configure", {
+        data: { ...update, models: [...config.models, "gemini-other"] },
+      });
+      try {
+        await b("testChat", {}, 403);
+        await admin("testKey", {
+          id: alternate.id,
+          model: "gemini-other",
+          image: false,
+        });
+        await admin("testChat");
+        const question = "What is recorded?";
+        const patient = await b("ask", { profileId: other, question });
+        assert.equal(patient.data.answer, "Alternate model reply");
+        assert.deepEqual(patient.data.links, []);
+        const chatLink = await share(["Questions", "Summary"]);
+        const shared = await guest("sharedAsk", { ...chatLink, question });
+        assert.equal(shared.answer, "Alternate model reply");
+        assert.deepEqual(shared.sources, [1]);
+        const { usage } = await admin("overview");
+        assert.ok(
+          usage
+            .slice(0, 3)
+            .every(
+              (r) =>
+                r.task === "Question" &&
+                r.key === alternate.id &&
+                r.model === "gemini-other",
+            ),
+        );
+      } finally {
+        await admin("configure", { data: config });
+      }
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

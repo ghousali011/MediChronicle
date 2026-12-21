@@ -1,5 +1,5 @@
 import { throttle, db, settings, check, Problem } from "./db";
-import { discover, encrypt, probe, modelName } from "./ai";
+import { discover, encrypt, probe, modelName, generate } from "./ai";
 import { tasks, formats } from "./fields";
 import { z } from "zod";
 const models = z.array(modelName);
@@ -58,6 +58,19 @@ export async function admin(
     };
   }
   const id = z.string().uuid().optional().parse(b.id);
+  if (action === "testChat") {
+    await throttle("key-test" + actor, 20);
+    const result = await generate("Question", {
+      question: "What is my recorded blood group?",
+      profile: { "Blood group": "A+" },
+      records: [],
+    });
+    check(typeof result.answer === "string", "Unexpected chat response", 422);
+    return {
+      message:
+        "Chat generation succeeded through the active route. See AI usage for the model and key used.",
+    };
+  }
   if (action === "configure") {
     const data = config.parse(b.data);
     check(
