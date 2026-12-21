@@ -80,6 +80,32 @@ global.fetch = async (url, options) => {
       ],
     });
   }
+  if (body.includes("memory-check")) {
+    const request = JSON.parse(body);
+    const { input } = JSON.parse(request.contents[0].parts[0].text);
+    const doctor =
+      request.systemInstruction.parts[0].text.includes("Assist a clinician");
+    const answer = doctor
+      ? "doctor"
+      : input.recall?.some((r) => r.message === "Earlier headache message")
+        ? "on"
+        : "off";
+    if (
+      input.records[0]?.data.Notes !== "Saved headache report" ||
+      (doctor && input.recall)
+    )
+      return Response.json({}, { status: 400 });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [{ text: JSON.stringify({ answer, sources: [1] }) }],
+          },
+        },
+      ],
+    });
+  }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
   if (body.includes("follow-up check")) {

@@ -26,7 +26,8 @@ export default function Sharing({
           run(async () => {
             const r = await api("share", {
               profileId,
-              ids: f.getAll("record"),
+              ids: [...f.getAll("record"), ...f.getAll("memory")],
+              includeMemories: f.has("memory"),
               scope: f.getAll("scope"),
               minutes: Number(f.get("custom") || minutes),
             });
@@ -47,7 +48,10 @@ export default function Sharing({
               onClick={(e) => {
                 e.currentTarget.form
                   ?.querySelectorAll<HTMLInputElement>("input[type=checkbox]")
-                  .forEach((box) => (box.checked = checked));
+                  .forEach((box) => {
+                    if (!checked || box.name !== "memory")
+                      box.checked = checked;
+                  });
                 show(undefined);
               }}
             >
@@ -57,8 +61,8 @@ export default function Sharing({
         </div>
         <small>
           Select all includes original files, contact details, AI permissions
-          and every listed record. Only generating a link grants access.
-          Changing selections does not revoke existing links.
+          and all records except personal memories. Only generating a link
+          grants access. Changing selections does not revoke existing links.
         </small>
         <p>
           Anyone with the link can read selected records, including notes and
@@ -80,23 +84,43 @@ export default function Sharing({
           </label>
         ))}
         <h3>Records</h3>
-        {kinds.map((k) => {
-          const entries = records.filter((e) => e.kind === k);
-          return entries.length ? (
-            <details open key={k}>
-              <summary>
-                {k} ({entries.length})
-              </summary>
-              {entries.map((e) => (
+        {records.some((e) => e.kind === "Memory") && (
+          <details>
+            <summary>Optional personal memories</summary>
+            <p>
+              Select notes individually to share with the doctor and permitted
+              AI features. Chat transcripts stay private.
+            </p>
+            {records
+              .filter((e) => e.kind === "Memory")
+              .map((e) => (
                 <label className="row mt-2" key={e.id}>
-                  <input type="checkbox" name="record" value={e.id} />
+                  <input type="checkbox" name="memory" value={e.id} />
                   {date(e.date)} ·{" "}
-                  {String(Object.values(e.data).find(Boolean)).slice(0, 60)}
+                  {Object.values(e.data).filter(Boolean).join(" · ")}
                 </label>
               ))}
-            </details>
-          ) : null;
-        })}
+          </details>
+        )}
+        {kinds
+          .filter((k) => k !== "Memory")
+          .map((k) => {
+            const entries = records.filter((e) => e.kind === k);
+            return entries.length ? (
+              <details open key={k}>
+                <summary>
+                  {k} ({entries.length})
+                </summary>
+                {entries.map((e) => (
+                  <label className="row mt-2" key={e.id}>
+                    <input type="checkbox" name="record" value={e.id} />
+                    {date(e.date)} ·{" "}
+                    {String(Object.values(e.data).find(Boolean)).slice(0, 60)}
+                  </label>
+                ))}
+              </details>
+            ) : null;
+          })}
         <label>
           Expires after
           <select value={minutes} onChange={(e) => duration(e.target.value)}>

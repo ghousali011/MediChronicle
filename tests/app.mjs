@@ -868,6 +868,67 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "companion separates saved reports, opt-in cross-chat recall and shared access",
+    async () => {
+      const patient = session();
+      await register(patient, user());
+      const pid = (await patient("home")).profiles[0].id;
+      const ask = async (question, opts = {}) =>
+        (await patient("ask", { profileId: pid, question, ...opts })).data;
+      const before = (await admin("overview")).usage.length;
+      assert.match(
+        (await ask("I have chest pain")).answer,
+        /emergency services/,
+      );
+      assert.match((await ask("?")).answer, /explain/);
+      assert.match((await ask("nice bro")).answer, /welcome/);
+      assert.equal((await admin("overview")).usage.length, before);
+      const item = {
+        profileId: pid,
+        kind: "Memory",
+        date: new Date(),
+        data: {
+          Notes: "Saved headache report",
+          Severity: "4",
+          Duration: "2 hours",
+        },
+      };
+      const note = await patient("create", item);
+      await ask("Earlier headache message");
+      assert.equal((await ask("memory-check headache off")).answer, "off");
+      assert.equal(
+        (await ask("memory-check headache on", { recall: true })).answer,
+        "on",
+      );
+      const sharing = { profileId: pid, scope: ["Questions"], ids: [note.id] };
+      await patient("share", sharing, 400);
+      const token = (
+        await patient("share", { ...sharing, includeMemories: true })
+      ).url.split("#")[1];
+      const view = await guest("shared", { token });
+      assert.equal(view.records.length, 1);
+      assert.equal(view.records[0].status, "Patient reported");
+      const handoff = await guest("sharedAsk", {
+        token,
+        question: "memory-check doctor",
+        recall: true,
+      });
+      assert.equal(handoff.answer, "doctor");
+      await patient("edit", {
+        ...item,
+        id: note.id,
+        data: { Notes: "Corrected report" },
+      });
+      assert.equal((await guest("shared", { token })).records.length, 0);
+      await patient("delete", { id: note.id, profileId: pid });
+      assert.ok(
+        !(await patient("list", { profileId: pid })).records.some(
+          (e) => e.kind === "Memory",
+        ),
+      );
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

@@ -1,3 +1,4 @@
+import { localResponse, terms } from "./companion";
 import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
 import { z } from "zod";
@@ -31,6 +32,15 @@ function validate(kind: string, data: unknown) {
       ])
       .default("Assumed taken (unconfirmed)")
       .parse(obj["Medicine use"] || undefined);
+  if (kind === "Memory") {
+    check(clean.Notes, "Enter a memory", 400);
+    check(
+      !clean.Severity || /^(10|[0-9])$/.test(clean.Severity),
+      "Severity must be from 0 to 10",
+      400,
+    );
+    if (clean["Follow-up"]) z.iso.date().parse(clean["Follow-up"]);
+  }
   return clean;
 }
 function fileResponse(e: Entry, bytes: Uint8Array) {
@@ -69,9 +79,11 @@ async function answerHistory(
   question: string,
   profile: unknown,
   records: Entry[],
-  history?: unknown,
+  history: unknown,
+  doctor: boolean,
+  recall: unknown,
 ) {
-  const common = { today: new Date(), question, profile, history };
+  const common = { today: new Date(), question, profile, history, recall };
   type Item = ReturnType<typeof publicEntry> & {
     repeats?: { source: number; date: Date }[];
   };
@@ -101,13 +113,11 @@ async function answerHistory(
   }
   // Prioritize matching evidence without losing records that use different terminology.
   if (task === "Question") {
-    const words = (text: string) =>
-      new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-    const terms = words(question);
+    const keywords = terms(question);
     const scores = new Map(
       context.map((entry) => {
-        const tokens = words(JSON.stringify(entry));
-        return [entry, [...terms].filter((term) => tokens.has(term)).length];
+        const tokens = terms(JSON.stringify(entry));
+        return [entry, [...keywords].filter((term) => tokens.has(term)).length];
       }),
     );
     context.sort((a, b) => scores.get(b)! - scores.get(a)!);
@@ -125,7 +135,9 @@ async function answerHistory(
   }
   type Brief = z.infer<typeof replySchema>;
   async function reduce(input: unknown, allowed: number[]): Promise<Brief> {
-    const result = replySchema.parse(await generate(task, input));
+    const result = replySchema.parse(
+      await generate(task, input, undefined, false, doctor),
+    );
     const ids = new Set(allowed);
     return { ...result, sources: result.sources.filter((n) => ids.has(n)) };
   }
@@ -160,7 +172,13 @@ async function answerHistory(
     ...(task === "Question" ? {} : { recordCount: records.length }),
   };
 }
-async function ask(b: Body, data: unknown, records: Entry[]) {
+async function ask(
+  b: Body,
+  data: unknown,
+  records: Entry[],
+  doctor = false,
+  recall?: unknown,
+) {
   const question = z
     .string()
     .trim()
@@ -187,7 +205,27 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
           .optional()
           .parse(b.history)
       : undefined;
-  return answerHistory(task, question, data, records, history);
+  if (!doctor && task === "Question") {
+    const answer = localResponse(question);
+    if (answer) return { answer, question, sources: [] as number[] };
+  }
+  const result = await answerHistory(
+    task,
+    question,
+    data,
+    records,
+    history,
+    doctor,
+    recall,
+  );
+  if (/^(?:unavailable|not available|n\/a)[.! ]*$/i.test(result.answer))
+    return {
+      ...result,
+      answer:
+        "I couldn’t find a clear answer in the supplied history. Could you tell me which symptom, medicine or date you mean?",
+      sources: [],
+    };
+  return result;
 }
 export async function shared(action: string, b: Body) {
   const hash = digest(z.string().length(43).parse(b.token));
@@ -265,7 +303,7 @@ export async function shared(action: string, b: Body) {
             "Full history",
           ])
           .parse(b.specialty);
-    result = await ask(b, data, records);
+    result = await ask(b, data, records, true);
   }
   check(
     await db.share.findFirst({
@@ -470,7 +508,41 @@ export async function patient(
         const d = m.data as Record<string, string>;
         return { question: d.question, answer: d.answer.slice(0, 3000) };
       });
-    const result = await ask({ ...b, history }, health, clinical);
+    // Retrieve only earlier patient messages, never prior assistant claims.
+    const keywords = terms(String(b.question));
+    const recall =
+      b.recall === true && !b.summary
+        ? records
+            .filter(
+              (r) =>
+                r.kind === "Chat" &&
+                ((r.data as Body).thread ?? r.id) !== b.thread &&
+                !(r.data as Body).recordCount,
+            )
+            .map((r) => ({
+              date: r.date,
+              message: String((r.data as Body).question),
+            }))
+            .map((r) => {
+              const tokens = terms(r.message);
+              return {
+                ...r,
+                score: [...keywords].filter(
+                  (t) => t.length > 2 && tokens.has(t),
+                ).length,
+              };
+            })
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 8)
+            .map(({ date, message }) => ({ date, message }))
+        : undefined;
+    const result = await ask(
+      { ...b, history },
+      health,
+      clinical,
+      false,
+      recall,
+    );
     return db.entry.create({
       data: {
         profileId,
@@ -488,6 +560,12 @@ export async function patient(
     const scope = strings.parse(b.scope),
       ids = strings.parse(b.ids),
       minutes = z.number().int().min(1).max(10080).default(60).parse(b.minutes);
+    check(
+      b.includeMemories === true ||
+        !clinical.some((e) => e.kind === "Memory" && ids.includes(e.id)),
+      "Choose memories explicitly",
+      400,
+    );
     const versions = clinical
       .filter((e) => ids.includes(e.id))
       .map((e) => e.version);

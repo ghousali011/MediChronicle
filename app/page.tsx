@@ -143,8 +143,10 @@ export default function Page() {
       });
   }
   const add = (kind: string) => edit({ kind });
-  const reminders = records.filter(
-    (e) => e.data["Follow-up"] >= new Date().toISOString().slice(0, 10),
+  const reminders = records.filter((e) =>
+    e.kind === "Memory"
+      ? e.data["Follow-up"] && e.data.Outcome !== "Recovered"
+      : e.data["Follow-up"] >= new Date().toISOString().slice(0, 10),
   );
   const navigation = (
     <nav>
@@ -349,7 +351,10 @@ export default function Page() {
                 {!reminders.length && <p>No upcoming follow-ups recorded.</p>}
                 {reminders.map((e) => (
                   <button key={e.id} onClick={() => go(2, e.id)}>
-                    {e.data.Doctor} · {e.data["Follow-up"]}
+                    {e.kind === "Memory"
+                      ? "Check in · " + e.data.Notes.slice(0, 55)
+                      : e.data.Doctor}{" "}
+                    · {e.data["Follow-up"]}
                   </button>
                 ))}
                 <div className="line">
@@ -486,6 +491,9 @@ export default function Page() {
           <Assistant
             key={profileId}
             chats={chats}
+            records={records}
+            edit={edit}
+            erase={erase}
             profileId={profileId}
             reload={refresh}
             source={(id) => go(2, id)}

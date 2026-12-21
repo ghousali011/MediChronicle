@@ -24,6 +24,7 @@ const labels: Record<string, string> = {
   Diagnosis: "Diagnoses",
   Symptom: "Symptoms",
   Document: "Documents",
+  Memory: "Patient notes",
 };
 const category = (e: Data) =>
   ["Prescribed", "Taken"].includes(e.kind) ? "Medication" : e.kind;
@@ -181,6 +182,7 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
     return list.map((e) => {
       const d = e.data;
       const title =
+        (e.kind === "Memory" && d.Category) ||
         d.Diagnosis ||
         d["Documented diagnosis"] ||
         d.Reason ||

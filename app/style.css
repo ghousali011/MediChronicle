@@ -406,3 +406,6 @@ dialog::backdrop {
 .threadList {max-height:132px}
 .dashboardActions button {width:100%}
 }
+.companion summary {cursor:pointer;font-weight:600;color:var(--teal)}
+.companion[open] summary {margin-bottom:14px}
+.companion .stack {gap:10px}

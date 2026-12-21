@@ -1,3 +1,4 @@
+import { memoryDraft, urgentWarning } from "../lib/companion";
 import { useState, useRef, useEffect } from "react";
 import { Plus, Send, Sparkles, Trash2, Pencil } from "lucide-react";
 import { api, Data, date, useTask } from "./ui";
@@ -5,14 +6,29 @@ import { api, Data, date, useTask } from "./ui";
 export default function Assistant({
   profileId,
   chats,
+  records,
+  edit,
+  erase,
   reload,
   source,
 }: {
   profileId: string;
   chats: Data[];
+  records: Data[];
+  edit: (item: Data) => void;
+  erase: (item: Data) => void;
   reload: () => Promise<void>;
   source: (id: string) => void;
 }) {
+  const [recall, allow] = useState(false);
+  const memories = records.filter((e) => e.kind === "Memory");
+  const doctors = new Map<string, Data[]>();
+  for (const entry of records) {
+    const name = entry.data.Doctor?.trim();
+    if (!name) continue;
+    if (!doctors.has(name)) doctors.set(name, []);
+    doctors.get(name)!.push(entry);
+  }
   const groups = new Map<string, Data[]>();
   for (const item of chats) {
     const key = item.data.thread || item.id;
@@ -42,6 +58,7 @@ export default function Assistant({
         thread: active || undefined,
         question,
         summary,
+        recall,
       });
       await reload();
       choose(reply.data.thread);
@@ -71,6 +88,52 @@ export default function Assistant({
           <Plus size={17} />
           New chat
         </button>
+        <details className="companion">
+          <summary>Health memory ({memories.length})</summary>
+          <div className="stack">
+            <small>
+              Saved notes are patient reports used in future chats and
+              summaries. Deleting a note removes it from future records, but
+              does not erase earlier chats.
+            </small>
+            <button onClick={() => edit({ kind: "Memory" })}>
+              Add a memory
+            </button>
+            {memories.map((m) => (
+              <div key={m.id} className="stack line">
+                <small>
+                  {date(m.date)} · {m.data.Category}
+                </small>
+                <p>{m.data.Notes}</p>
+                {m.data.Outcome && <strong>{m.data.Outcome}</strong>}
+                {m.data["Follow-up"] && m.data.Outcome !== "Recovered" && (
+                  <small>Check in · {m.data["Follow-up"]}</small>
+                )}
+                <div className="row">
+                  <button onClick={() => edit(m)}>Update</button>
+                  <button className="danger" onClick={() => erase(m)}>
+                    Forget
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+        {doctors.size > 0 && (
+          <details className="companion">
+            <summary>Previous doctors ({doctors.size})</summary>
+            <div className="stack">
+              {[...doctors].map(([name, entries]) => (
+                <button key={name} onClick={() => source(entries[0].id)}>
+                  {name} ·{" "}
+                  {entries.find((e) => e.data.Specialty)?.data.Specialty ||
+                    "Latest record"}{" "}
+                  · {date(entries[0].date)}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
         <input
           type="search"
           placeholder="Search conversations"
@@ -130,6 +193,7 @@ export default function Assistant({
               <Sparkles className="icon" />
               <h2>What would you like to know?</h2>
               {[
+                "Which doctors have I seen and for what reasons?",
                 "What changed in my lab results?",
                 "Which medicines have I taken?",
                 "What follow-ups are recorded?",
@@ -143,11 +207,25 @@ export default function Assistant({
           {current
             .slice()
             .reverse()
-            .map(({ id, data: d }) => (
+            .map(({ id, date: when, data: d }) => (
               <article className="stack" key={id}>
                 <strong>{d.question}</strong>
                 <p>{d.answer}</p>
                 <div className="row">
+                  {d.recordCount == null && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        edit({
+                          kind: "Memory",
+                          date: when,
+                          data: memoryDraft(d.question),
+                        })
+                      }
+                    >
+                      Review & remember
+                    </button>
+                  )}
                   {d.links?.map((link: string, i: number) => (
                     <button key={link} onClick={() => source(link)}>
                       Source {d.sources[i]}
@@ -158,6 +236,26 @@ export default function Assistant({
             ))}
         </div>
         {notice}
+        {urgentWarning(draft) && (
+          <div className="notice danger" role="alert">
+            {urgentWarning(draft)}
+          </div>
+        )}
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={recall}
+            onChange={(e) => allow(e.target.checked)}
+          />
+          Use related messages from other chats
+        </label>
+        {recall && (
+          <small>
+            Up to eight previous messages you wrote on this profile may be sent
+            to Gemini or Groq for context. Private chats are never shared with
+            doctors.
+          </small>
+        )}
         <form
           className="stack"
           onSubmit={(e) => {
@@ -201,8 +299,9 @@ export default function Assistant({
         </form>
         <small>
           Gemini or Groq uses this profile’s health history and up to eight
-          recent exchanges in this chat. Check answers against the originals. AI
-          does not provide medical advice.
+          recent exchanges in this chat. This AI can miss urgent symptoms. For
+          emergencies, contact local emergency services immediately. Verify
+          medical decisions with a clinician.
         </small>
       </section>
     </div>

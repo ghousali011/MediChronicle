@@ -2,6 +2,14 @@ import { Data, Modal, api, useTask } from "./ui";
 import { fields, kinds, formats } from "../lib/fields";
 import { useState, useEffect } from "react";
 const choices: Data = {
+  Category: [
+    "Symptom",
+    "Medication experience",
+    "Lifestyle",
+    "Preference",
+    "Personal note",
+  ],
+  Outcome: ["Ongoing", "Improving", "Unchanged", "Worse", "Recovered"],
   Status: ["Active", "Completed", "Stopped", "Unknown"],
   Source: ["Self", "Pharmacist", "Family", "Doctor", "Other"],
 };
@@ -97,6 +105,14 @@ export default function Editor({
         }}
       >
         {notice}
+        {kind === "Memory" && (
+          <p>
+            Review your note before saving. Include only what you want the
+            assistant to remember. Severity is optional (0–10). Set a follow-up
+            date for a dashboard reminder. This note stays until deleted, even
+            if you delete the chat.
+          </p>
+        )}
         {review && (
           <div className="panel bg-amber-50">
             <strong>
@@ -260,6 +276,7 @@ function RecordFields({ kind, data }: { kind: string; data: Data }) {
               "Family history",
             ].includes(k) ? (
             <textarea
+              required={kind === "Memory" && k === "Notes"}
               name={k}
               defaultValue={data[k]}
               placeholder={

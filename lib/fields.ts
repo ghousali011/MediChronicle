@@ -71,6 +71,7 @@ export const fields: Record<string, string[]> = {
   Diagnosis: ["Condition", "Doctor"],
   Symptom: ["Symptom", "Notes"],
   Document: ["Title", "Notes"],
+  Memory: ["Notes", "Category", "Severity", "Duration", "Outcome", "Follow-up"],
 };
 export const kinds = Object.keys(fields).slice(1);
 export const tasks = [
