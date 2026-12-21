@@ -23,7 +23,7 @@ import {
 const tabs = [
   "Overview",
   "Users",
-  "Gemini API keys",
+  "AI provider keys",
   "System prompts",
   "AI usage",
   "Upload settings",
@@ -196,7 +196,7 @@ export default function Admin() {
             }}
           >
             <p>
-              Manage task assignments under Gemini API keys. Safety and
+              Manage task assignments under AI provider keys. Safety and
               extraction rules remain fixed.
             </p>
             {tasks.map((t) => (

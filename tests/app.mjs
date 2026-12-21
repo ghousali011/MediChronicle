@@ -634,6 +634,55 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "Summary inherits a ready Chat route and Groq rotates keys after failure",
+    async () => {
+      const { config } = await admin("overview");
+      const model = "qwen/qwen3.8-27b";
+      const summaryLink = await share(["Summary", "Questions"]);
+      const summarize = (specialty) =>
+        guest("sharedAsk", { ...summaryLink, summary: true, specialty });
+      const data = {
+        ...config,
+        models: ["gemini-other"],
+        mapping: { ...config.mapping, Question: "gemini-other" },
+      };
+      await admin("configure", { data });
+      assert.equal(
+        (await summarize("Full history")).answer,
+        "Alternate model reply",
+      );
+      assert.equal((await admin("overview")).usage[0].task, "Summary");
+      for (const label of ["groq1", "groq2"])
+        await admin("addKey", {
+          label,
+          key: "gsk_" + randomUUID(),
+          models: [model],
+          enabled: true,
+        });
+      try {
+        await admin("configure", { data: { ...data, models: [] } });
+        assert.equal((await summarize("Cardiology")).answer, "Groq reply");
+        const { keys, usage } = await admin("overview");
+        assert.equal(usage[0].model, model);
+        assert.equal(usage[0].task, "Specialty");
+        assert.ok(keys.some((k) => k.label.startsWith("groq") && k.cooldown));
+        await admin("configure", { data: config });
+        const answer = await guest("sharedAsk", {
+          ...summaryLink,
+          question: "simulate outage",
+        });
+        assert.equal(answer.answer, "Groq reply");
+        assert.deepEqual(answer.sources, [1]);
+      } finally {
+        await admin("configure", { data: config });
+        for (const k of (await admin("overview")).keys.filter((k) =>
+          k.label.startsWith("groq"),
+        ))
+          await admin("deleteKey", { id: k.id });
+      }
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

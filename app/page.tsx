@@ -456,9 +456,9 @@ export default function Page() {
               <Sparkles className="icon" />
               <h2>Ask about {profile.data.Name}’s history</h2>
               <p>
-                Gemini uses health profile details and up to 40 matching
-                records. Check answers against your originals. This is not
-                medical advice.
+                Gemini, or Groq if Gemini fails, uses health profile details and
+                up to 40 matching records. Check answers against your originals.
+                This is not medical advice.
               </p>
               <textarea
                 name="question"
@@ -466,7 +466,7 @@ export default function Page() {
               />
               <div className="row">
                 <button disabled={busy} className="primary">
-                  Ask Gemini
+                  Ask AI
                 </button>
                 <button id="summary" disabled={busy}>
                   Generate summary

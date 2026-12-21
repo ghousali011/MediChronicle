@@ -1,3 +1,4 @@
+import { groqModel } from "../../lib/fields";
 import { Fragment, useEffect, useState } from "react";
 import {
   ChevronRight,
@@ -71,10 +72,13 @@ export default function Gemini({
     const t = setInterval(() => tick(Date.now()), 5000);
     return () => clearInterval(t);
   }, []);
+  const groq = model === groqModel;
   const all = unique([
     ...config.models,
     ...(Object.values(config.mapping) as string[]),
-    ...keys.flatMap((k: Data) => k.models),
+    ...keys
+      .flatMap((k: Data) => k.models)
+      .filter((m: string) => m !== groqModel),
   ]);
   const available = (m: string) =>
     keys.filter(
@@ -130,6 +134,8 @@ export default function Gemini({
         onSubmit={(e) => {
           e.preventDefault();
           run(async () => {
+            if (!editing && secret.trim().startsWith("gsk_") !== groq)
+              throw Error("Choose the provider matching your API key.");
             const models = editing ? editing.models : split(model);
             if (
               editing &&
@@ -160,7 +166,8 @@ export default function Gemini({
           <div>
             <h3>{editing ? "Edit key permissions" : "Add an API key"}</h3>
             <small>
-              Google Gemini • All accounts share the enabled key pool.
+              Enabled Groq keys receive selected health data when Gemini chat or
+              summaries fail. Files stay on Gemini.
             </small>
           </div>
         </div>
@@ -176,8 +183,28 @@ export default function Gemini({
             />
           </label>
           <label>
+            Provider
+            <select
+              disabled={!!editing}
+              value={groq ? "groq" : "gemini"}
+              onChange={(e) => {
+                write("");
+                list([]);
+                select(
+                  e.target.value === "groq"
+                    ? groqModel
+                    : config.mapping.Prescription,
+                );
+              }}
+            >
+              <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq • text fallback</option>
+            </select>
+          </label>
+          <label>
             Model ID
             <input
+              readOnly={groq}
               required={!editing}
               list="available-models"
               placeholder="Choose or type a Gemini model"
@@ -193,7 +220,8 @@ export default function Gemini({
           <label>
             Connection test
             <select
-              value={image ? "image" : "chat"}
+              disabled={groq}
+              value={!groq && image ? "image" : "chat"}
               onChange={(e) => picture(e.target.value === "image")}
             >
               <option value="image">Image + JSON</option>
@@ -201,7 +229,9 @@ export default function Gemini({
             </select>
           </label>
         </div>
-        {editing ? (
+        {editing && groq ? (
+          <small>Groq fallback • {groqModel}</small>
+        ) : editing ? (
           <div className="stack">
             <div className="spread">
               <strong>Allowed models • ••••{editing.suffix}</strong>
@@ -260,7 +290,11 @@ export default function Gemini({
                   write(e.target.value);
                   list([]);
                 }}
-                placeholder="Paste your Google AI Studio key"
+                placeholder={
+                  groq
+                    ? "Paste your Groq key (gsk_…)"
+                    : "Paste your Google AI Studio key"
+                }
               />
               <button
                 type="button"
@@ -289,13 +323,13 @@ export default function Gemini({
           </label>
         )}
         <small>
-          Saving and enabling make no Gemini requests. Test connection is
+          Saving and enabling make no provider requests. Test connection is
           optional and uses quota for the selected model.
         </small>
         <div className="spread">
           <button
             type="button"
-            disabled={busy || (!editing && !secret.trim())}
+            disabled={groq || busy || (!editing && !secret.trim())}
             onClick={() =>
               run(async () => {
                 const result = await api("discoverModels", target);
@@ -322,7 +356,7 @@ export default function Gemini({
                   const result = await api("testKey", {
                     ...target,
                     model,
-                    image,
+                    image: !groq && image,
                   });
                   set(result.message);
                 })
@@ -340,7 +374,7 @@ export default function Gemini({
       </form>
       <section className="panel stack">
         <div className="spread">
-          <h3>Gemini keys</h3>
+          <h3>AI provider keys</h3>
           <span className="badge">
             {active} enabled · {keys.length} total
           </span>
@@ -382,8 +416,9 @@ export default function Gemini({
                       ? "Cooling down"
                       : k.error
                         ? "Last error"
-                        : !k.models.some((m: string) =>
-                              config.models.includes(m),
+                        : !k.models.some(
+                              (m: string) =>
+                                m === groqModel || config.models.includes(m),
                             )
                           ? "Models off"
                           : "Enabled";
@@ -401,7 +436,11 @@ export default function Gemini({
                             <ChevronRight size={16} />
                             {k.label}
                           </button>
-                          <small>{k.models.length} allowed</small>
+                          <small>
+                            {k.models.includes(groqModel)
+                              ? "Groq fallback"
+                              : "Gemini • " + k.models.length + " allowed"}
+                          </small>
                         </td>
                         <td>••••{k.suffix}</td>
                         <td>
@@ -470,7 +509,9 @@ export default function Gemini({
                             </p>
                             {k.error && (
                               <p className="danger">
-                                {failures[k.error] || k.error}
+                                {k.models.includes(groqModel)
+                                  ? "Groq • " + k.error
+                                  : failures[k.error] || k.error}
                               </p>
                             )}
                           </td>

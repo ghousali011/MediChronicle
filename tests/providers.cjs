@@ -7,8 +7,34 @@ S3Client.prototype.send = async ({ input, constructor }) => {
   return { Body: { transformToByteArray: async () => store.get(input.Key) } };
 };
 const real = global.fetch;
-let preferred;
+let preferred, groqLimited;
 global.fetch = async (url, options) => {
+  if (String(url) === "https://api.groq.com/openai/v1/chat/completions") {
+    const key = options.headers.Authorization;
+    const body = JSON.parse(options.body);
+    if (
+      !key.startsWith("Bearer gsk_") ||
+      body.model !== "qwen/qwen3.8-27b" ||
+      !body.messages[1].content ||
+      options.body.includes("private-marker")
+    )
+      return Response.json({}, { status: 400 });
+    groqLimited ??= key;
+    if (groqLimited === key) return Response.json({}, { status: 429 });
+    return Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              answer: "Groq reply",
+              sources: [1, 999],
+            }),
+          },
+        },
+      ],
+    });
+  }
   if (!String(url).startsWith("https://generativelanguage.googleapis.com/"))
     return real(url, options);
   if (process.env.TEST_CALL_LOG)
@@ -72,6 +98,8 @@ global.fetch = async (url, options) => {
       ],
     });
   }
+  if (body.includes("simulate outage"))
+    return Response.json({}, { status: 503 });
   if (body.includes("first question")) preferred = key;
   if (body.includes("quota question") && preferred === key)
     return Response.json({}, { status: 429 });

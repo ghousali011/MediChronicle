@@ -48,7 +48,14 @@ function publicEntry(e: Entry, i: number) {
   };
 }
 async function ask(b: Body, data: unknown, records: Entry[]) {
-  const question = z.string().trim().min(1).max(1500).parse(b.question);
+  const question = z
+    .string()
+    .trim()
+    .min(1)
+    .max(1500)
+    .parse(
+      b.summary && !b.specialty ? "Summarize my medical history" : b.question,
+    );
   const terms = question
     .toLowerCase()
     .split(/\W+/)
@@ -62,7 +69,11 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
     }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 40);
-  const task = b.summary ? (b.specialty ? "Specialty" : "Summary") : "Question";
+  const task = b.summary
+    ? b.specialty && b.specialty !== "Full history"
+      ? "Specialty"
+      : "Summary"
+    : "Question";
   const response = await generate(task, {
     today: new Date(),
     question,

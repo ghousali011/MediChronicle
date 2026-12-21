@@ -81,11 +81,11 @@ export default function Shared() {
             );
           }}
         >
-          <h3>Gemini • Selected records only</h3>
+          <h3>Gemini with Groq fallback • Selected records only</h3>
           {has("Questions") && (
             <>
               <input name="question" placeholder="Ask about these records" />
-              <button disabled={busy}>Ask Gemini</button>
+              <button disabled={busy}>Ask AI</button>
             </>
           )}
           {has("Summary") && (

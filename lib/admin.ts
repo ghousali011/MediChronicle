@@ -1,6 +1,6 @@
 import { throttle, db, settings, check, Problem } from "./db";
-import { discover, encrypt, probe, modelName, generate } from "./ai";
-import { tasks, formats } from "./fields";
+import { discover, encrypt, probeGroq, probe, modelName, generate } from "./ai";
+import { tasks, formats, groqModel } from "./fields";
 import { z } from "zod";
 const models = z.array(modelName);
 const config = z.object({
@@ -108,9 +108,23 @@ export async function admin(
     ]);
   } else if (action === "discoverModels" || action === "testKey") {
     await throttle("key-test" + actor, 20);
-    const encrypted = id
-      ? (await db.apiKey.findUniqueOrThrow({ where: { id } })).encrypted
-      : encrypt(z.string().trim().min(20).max(250).parse(b.key));
+    const saved = id
+      ? await db.apiKey.findUniqueOrThrow({ where: { id } })
+      : null;
+    const raw = saved ? null : z.string().trim().min(20).max(250).parse(b.key);
+    const encrypted = saved?.encrypted ?? encrypt(raw!);
+    const groq = saved
+      ? saved.models.includes(groqModel)
+      : raw!.startsWith("gsk_");
+    if (groq) {
+      check(
+        action === "testKey" && b.model === groqModel,
+        "Select the Groq fallback model.",
+        400,
+      );
+      await probeGroq(encrypted);
+      return { message: "Groq text generation succeeded." };
+    }
     if (action === "discoverModels")
       return { models: await discover(encrypted) };
     const model = modelName.parse(b.model);
@@ -140,7 +154,12 @@ export async function admin(
       .max(80)
       .parse(b.label ?? previous?.label);
     const enabled = z.boolean().default(false).parse(b.enabled);
-    const allowed = [...new Set(models.min(enabled ? 1 : 0).parse(b.models))];
+    const groq = previous
+      ? previous.models.includes(groqModel)
+      : key!.startsWith("gsk_");
+    const allowed = groq
+      ? z.tuple([z.literal(groqModel)]).parse(b.models)
+      : [...new Set(models.min(enabled ? 1 : 0).parse(b.models))];
     // Saving permissions is independent of live model availability and quota.
     check(b.test !== true, "Use Test connection to test a single model.", 400);
     const data = { label, enabled, models: allowed };

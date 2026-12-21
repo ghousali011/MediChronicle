@@ -6,7 +6,7 @@ import {
   randomInt,
 } from "node:crypto";
 import { db, secret, check, settings, Problem } from "./db";
-import { fields } from "./fields";
+import { fields, groqModel } from "./fields";
 import { z } from "zod";
 export function encrypt(value: string) {
   const iv = randomBytes(12),
@@ -170,155 +170,255 @@ export async function generate(
   input: unknown,
   file?: { mimeType: string; data: string },
 ) {
-  const taskLabel = task === "Question" ? "Chat" : task;
-  const cfg = await settings(),
-    model = modelName.parse(cfg.mapping[task]),
-    scope = task + "/" + model;
-  check(
-    cfg.models.includes(model),
-    "The model assigned to " +
-      taskLabel +
-      " is disabled. Check Gemini routing.",
-    503,
-  );
-  const permitted = await db.apiKey.findMany({
-    where: { models: { has: model }, enabled: true },
-  });
-  check(
-    permitted.length,
-    "No enabled Gemini key has permission for the " + taskLabel + " model.",
-    503,
-  );
-  const keys = permitted.filter(
-    (k) => !k.cooldown || +k.cooldown <= Date.now(),
-  );
-  check(
-    keys.length,
-    "Gemini is cooling down after a quota error. Retry in a minute.",
-    503,
-  );
-  let lastFailure = "network";
-  const pref = await db.preference.findUnique({ where: { scope } });
-  const instruction = file
-    ? "Transcribe only visible facts. Return JSON with string or null fields " +
-      [...fields[task], "Date", "OCR", "Uncertainty"].join(", ") +
-      ". Preserve verbatim OCR. Use YYYY-MM-DD for the document Date and Follow-up when known. Include any other visible clinical details in Notes. Null if unclear. Flag uncertain fields. Never guess names or doses. Medicines as lines with brand, generic, strength, dose, frequency, duration and route. Results as lines with test, value, unit, range and only explicitly printed flags."
-    : "Answer only from provided history. Say when unavailable. Distinguish prescribed from taken, reported from documented and verified. Cite [source] numbers and dates. For summaries group findings, allergies, medicines and gaps. Return JSON with a nonempty answer string and sources containing only integer source numbers from records. Use an empty array for profile-only or unavailable information.";
-  for (let retry = 0; keys.length && retry < 6; retry++) {
-    const preferred = keys.findIndex((k) => k.id === pref?.key);
-    const [k] = keys.splice(
-      preferred < 0 ? randomInt(keys.length) : preferred,
-      1,
-    );
-    const start = Date.now();
-    let outcome = "network",
-      tokens = 0,
-      result:
-        | Record<string, string>
-        | { answer: string; sources: number[] }
-        | undefined;
-    try {
-      outcome = "decrypt";
-      const headers = {
-        "x-goog-api-key": decrypt(k.encrypted),
-        "Content-Type": "application/json",
-      };
-      outcome = "network";
-      const r = await fetch(base + model + ":generateContent", {
-        method: "POST",
-        headers,
-        redirect: "error",
-        signal: AbortSignal.timeout(18000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: rules + instruction }] },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: JSON.stringify({ style: cfg.prompts[task], input }) },
-                ...(file ? [{ inlineData: file }] : []),
-              ],
-            },
-          ],
-          generationConfig: file
-            ? { temperature: 0, responseMimeType: "application/json" }
-            : chatConfig,
-        }),
-      });
-      const body = await r.json().catch(() => ({}));
-      tokens = body.usageMetadata?.totalTokenCount ?? 0;
-      if (!r.ok) outcome = classify(r.status, body);
-      else {
-        const candidate = body.candidates?.[0];
-        outcome = "refused";
-        if (
-          candidate?.finishReason === "STOP" &&
-          !body.promptFeedback?.blockReason
-        ) {
-          outcome = "malformed";
-          const parsed = responseJson(candidate);
-          if (file) {
-            const shape = Object.fromEntries(
-              [...fields[task], "Date", "OCR", "Uncertainty"].map((f) => [
-                f,
-                z
-                  .string()
-                  .max(50000)
-                  .nullish()
-                  .transform((v) => v ?? ""),
-              ]),
-            );
-            result = z.object(shape).parse(parsed);
-            if (!result.OCR) throw Error();
-          } else result = chatReply.parse(parsed);
-          outcome = "success";
-        }
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "TimeoutError")
-        outcome = "timeout";
-      /* Provider messages can include sensitive content. Keep the category only. */
-    }
-    lastFailure = outcome;
-    const now = new Date(),
-      state =
-        outcome === "success" ? { success: now, key: k.id } : { failure: now };
-    await db.$transaction([
-      db.usage.create({
-        data: {
-          task,
-          model,
-          key: k.id,
-          retry,
-          tokens,
-          outcome,
-          latency: Date.now() - start,
-        },
-      }),
-      db.apiKey.update({
-        where: { id: k.id },
-        data: {
-          error: outcome === "success" ? null : outcome,
-          success: outcome === "success" ? now : undefined,
-          enabled: outcome === "invalid" ? false : undefined,
-          cooldown:
-            outcome === "quota" ? new Date(Date.now() + 60000) : undefined,
-        },
-      }),
-      db.preference.upsert({
-        where: { scope },
-        create: { scope, ...state },
-        update: state,
-      }),
-    ]);
-    if (outcome === "success" && result) return result;
-    if (["request", "refused", "malformed"].includes(outcome))
-      throw new Problem(failures[outcome], 422);
+  const cfg = await settings();
+  const primary = cfg.mapping[task];
+  const routes = [primary];
+  if (!file && (task === "Summary" || task === "Specialty")) {
+    if (task === "Specialty") routes.push(cfg.mapping.Summary);
+    routes.push(cfg.mapping.Question);
   }
-  throw new Problem(
-    lastFailure === "decrypt"
-      ? "Gemini key configuration requires administrator attention."
-      : failures[lastFailure],
-    503,
+  // Only inherit another Gemini assignment when the configured route has no ready key.
+  const enabled = routes.filter((m) => cfg.models.includes(m));
+  const pool = await db.apiKey.findMany({
+    where: {
+      enabled: true,
+      models: { hasSome: file ? enabled : [...enabled, groqModel] },
+    },
+  });
+  const ready = (m: string) =>
+    pool.filter(
+      (k) => k.models.includes(m) && (!k.cooldown || +k.cooldown <= Date.now()),
+    );
+  const model = enabled.find((m) => ready(m).length) ?? primary;
+  try {
+    return await run(modelName.parse(model));
+  } catch (error) {
+    if (file || !(error instanceof Problem) || !ready(groqModel).length)
+      throw error;
+    return run(groqModel);
+  }
+  async function run(model: string) {
+    const groq = model === groqModel;
+    const taskLabel = task === "Question" ? "Chat" : task;
+    const scope = task + "/" + model;
+    check(
+      groq || cfg.models.includes(model),
+      "The model assigned to " +
+        taskLabel +
+        " is disabled. Check Gemini routing.",
+      503,
+    );
+    const permitted = pool.filter((k) => k.models.includes(model));
+    check(
+      permitted.length,
+      "No enabled Gemini key has permission for the " + taskLabel + " model.",
+      503,
+    );
+    const keys = permitted.filter(
+      (k) => !k.cooldown || +k.cooldown <= Date.now(),
+    );
+    check(
+      keys.length,
+      "Gemini is cooling down after a quota error. Retry in a minute.",
+      503,
+    );
+    let lastFailure = "network";
+    const pref = await db.preference.findUnique({ where: { scope } });
+    const instruction = file
+      ? "Transcribe only visible facts. Return JSON with string or null fields " +
+        [...fields[task], "Date", "OCR", "Uncertainty"].join(", ") +
+        ". Preserve verbatim OCR. Use YYYY-MM-DD for the document Date and Follow-up when known. Include any other visible clinical details in Notes. Null if unclear. Flag uncertain fields. Never guess names or doses. Medicines as lines with brand, generic, strength, dose, frequency, duration and route. Results as lines with test, value, unit, range and only explicitly printed flags."
+      : "Answer only from provided history. Say when unavailable. Distinguish prescribed from taken, reported from documented and verified. Cite [source] numbers and dates. For summaries group findings, allergies, medicines and gaps. Return JSON with a nonempty answer string and sources containing only integer source numbers from records. Use an empty array for profile-only or unavailable information.";
+    for (let retry = 0; keys.length && retry < 6; retry++) {
+      const preferred = keys.findIndex((k) => k.id === pref?.key);
+      const [k] = keys.splice(
+        preferred < 0 ? randomInt(keys.length) : preferred,
+        1,
+      );
+      const start = Date.now();
+      let outcome = "network",
+        tokens = 0,
+        result:
+          | Record<string, string>
+          | { answer: string; sources: number[] }
+          | undefined;
+      try {
+        outcome = "decrypt";
+        const key = decrypt(k.encrypted);
+        outcome = "network";
+        if (groq) {
+          const reply = await groqRequest(
+            key,
+            rules + instruction,
+            JSON.stringify({ style: cfg.prompts[task], input }),
+          );
+          outcome = reply.outcome;
+          tokens = reply.tokens;
+          result = reply.result;
+        } else {
+          const headers = {
+            "x-goog-api-key": key,
+            "Content-Type": "application/json",
+          };
+          const r = await fetch(base + model + ":generateContent", {
+            method: "POST",
+            headers,
+            redirect: "error",
+            signal: AbortSignal.timeout(18000),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: rules + instruction }] },
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: JSON.stringify({ style: cfg.prompts[task], input }),
+                    },
+                    ...(file ? [{ inlineData: file }] : []),
+                  ],
+                },
+              ],
+              generationConfig: file
+                ? { temperature: 0, responseMimeType: "application/json" }
+                : chatConfig,
+            }),
+          });
+          const body = await r.json().catch(() => ({}));
+          tokens = body.usageMetadata?.totalTokenCount ?? 0;
+          if (!r.ok) outcome = classify(r.status, body);
+          else {
+            const candidate = body.candidates?.[0];
+            outcome = "refused";
+            if (
+              candidate?.finishReason === "STOP" &&
+              !body.promptFeedback?.blockReason
+            ) {
+              outcome = "malformed";
+              const parsed = responseJson(candidate);
+              if (file) {
+                const shape = Object.fromEntries(
+                  [...fields[task], "Date", "OCR", "Uncertainty"].map((f) => [
+                    f,
+                    z
+                      .string()
+                      .max(50000)
+                      .nullish()
+                      .transform((v) => v ?? ""),
+                  ]),
+                );
+                result = z.object(shape).parse(parsed);
+                if (!result.OCR) throw Error();
+              } else result = chatReply.parse(parsed);
+              outcome = "success";
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === "TimeoutError")
+          outcome = "timeout";
+        /* Provider messages can include sensitive content. Keep the category only. */
+      }
+      lastFailure = outcome;
+      const now = new Date(),
+        state =
+          outcome === "success"
+            ? { success: now, key: k.id }
+            : { failure: now };
+      await db.$transaction([
+        db.usage.create({
+          data: {
+            task,
+            model,
+            key: k.id,
+            retry,
+            tokens,
+            outcome,
+            latency: Date.now() - start,
+          },
+        }),
+        db.apiKey.update({
+          where: { id: k.id },
+          data: {
+            error: outcome === "success" ? null : outcome,
+            success: outcome === "success" ? now : undefined,
+            enabled: outcome === "invalid" ? false : undefined,
+            cooldown:
+              outcome === "quota" ? new Date(Date.now() + 60000) : undefined,
+          },
+        }),
+        db.preference.upsert({
+          where: { scope },
+          create: { scope, ...state },
+          update: state,
+        }),
+      ]);
+      if (outcome === "success" && result) return result;
+      if (!groq && ["request", "refused", "malformed"].includes(outcome))
+        throw new Problem(failures[outcome], 422);
+    }
+    throw new Problem(
+      groq
+        ? "Groq fallback failed (" +
+            lastFailure +
+            "). Check the key and " +
+            groqModel +
+            " availability."
+        : lastFailure === "decrypt"
+          ? "Gemini key configuration requires administrator attention."
+          : failures[lastFailure],
+      503,
+    );
+  }
+}
+async function groqRequest(key: string, instruction: string, content: string) {
+  const response = await fetch(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      method: "POST",
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(18000),
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: groqModel,
+        messages: [
+          { role: "system", content: instruction },
+          { role: "user", content },
+        ],
+        response_format: { type: "json_object" },
+      }),
+    },
+  );
+  const body = await response.json().catch(() => null);
+  const tokens = body?.usage?.total_tokens ?? 0;
+  let outcome = response.ok ? "malformed" : classify(response.status, body);
+  let result: z.infer<typeof chatReply> | undefined;
+  const choice = body?.choices?.[0];
+  if (response.ok && choice?.finish_reason === "stop") {
+    try {
+      result = chatReply.parse(JSON.parse(choice.message.content));
+      outcome = "success";
+    } catch {}
+  }
+  return { tokens, outcome, result };
+}
+export async function probeGroq(encrypted: string) {
+  let response;
+  try {
+    response = await groqRequest(
+      decrypt(encrypted),
+      "Return JSON with answer and sources.",
+      "Reply with JSON " + JSON.stringify({ answer: "ok", sources: [] }),
+    );
+  } catch {
+    throw new Problem("Groq connection failed", 503);
+  }
+  check(
+    response.result,
+    "Groq test failed (" + response.outcome + "). Check access to " + groqModel,
+    422,
   );
 }

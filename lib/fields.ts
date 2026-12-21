@@ -101,3 +101,5 @@ export const defaults = {
   mapping: Object.fromEntries(tasks.map((t) => [t, "gemini-2.5-flash"])),
   prompts: Object.fromEntries(tasks.map((t) => [t, ""])),
 };
+
+export const groqModel = "qwen/qwen3.8-27b";

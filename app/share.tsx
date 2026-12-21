@@ -52,8 +52,8 @@ export default function Sharing({
                 "Health profile except allergies",
                 "Profile allergies",
                 "Allow original downloads",
-                "Allow Gemini questions",
-                "Allow Gemini summaries",
+                "Allow Gemini and Groq fallback for questions",
+                "Allow Gemini and Groq fallback for summaries",
               ][i]
             }
           </label>
