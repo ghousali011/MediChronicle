@@ -47,6 +47,66 @@ function publicEntry(e: Entry, i: number) {
           : "Patient entered • extraction excluded",
   };
 }
+const replySchema = z.object({
+  answer: z.string(),
+  sources: z.array(z.number()),
+});
+
+// Keep original source numbers through every reduction. Never silently drop older records.
+async function summarize(
+  task: string,
+  question: string,
+  profile: unknown,
+  records: Entry[],
+) {
+  const common = { today: new Date(), question, profile };
+  const batches: ReturnType<typeof publicEntry>[][] = [[]];
+  let size = 0;
+  for (const [index, record] of records.entries()) {
+    const entry = publicEntry(record, index);
+    entry.data = Object.fromEntries(
+      Object.entries(entry.data as Record<string, string>).filter(
+        ([, value]) => value,
+      ),
+    );
+    const length = JSON.stringify(entry).length;
+    if (size && size + length > 100000) {
+      batches.push([]);
+      size = 0;
+    }
+    batches[batches.length - 1].push(entry);
+    size += length;
+  }
+  type Brief = z.infer<typeof replySchema>;
+  async function reduce(input: unknown, allowed: number[]): Promise<Brief> {
+    const result = replySchema.parse(await generate(task, input));
+    const ids = new Set(allowed);
+    return { ...result, sources: result.sources.filter((n) => ids.has(n)) };
+  }
+  let briefs: Brief[] = [];
+  for (const batch of batches) {
+    briefs.push(
+      await reduce(
+        { ...common, partial: batches.length > 1, records: batch },
+        batch.map((e) => e.source),
+      ),
+    );
+  }
+  while (briefs.length > 1) {
+    const next: Brief[] = [];
+    for (let i = 0; i < briefs.length; i += 12) {
+      const group = briefs.slice(i, i + 12);
+      next.push(
+        await reduce(
+          { ...common, partial: briefs.length > 12, briefs: group },
+          group.flatMap((b) => b.sources),
+        ),
+      );
+    }
+    briefs = next;
+  }
+  return { ...briefs[0], question, recordCount: records.length };
+}
 async function ask(b: Body, data: unknown, records: Entry[]) {
   const question = z
     .string()
@@ -56,6 +116,12 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
     .parse(
       b.summary && !b.specialty ? "Summarize my medical history" : b.question,
     );
+  const task = b.summary
+    ? b.specialty && b.specialty !== "Full history"
+      ? "Specialty"
+      : "Summary"
+    : "Question";
+  if (task !== "Question") return summarize(task, question, data, records);
   const terms = question
     .toLowerCase()
     .split(/\W+/)
@@ -69,20 +135,13 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
     }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 40);
-  const task = b.summary
-    ? b.specialty && b.specialty !== "Full history"
-      ? "Specialty"
-      : "Summary"
-    : "Question";
   const response = await generate(task, {
     today: new Date(),
     question,
     profile: data,
     records: context,
   });
-  const result = z
-    .object({ answer: z.string(), sources: z.array(z.number()) })
-    .parse(response);
+  const result = replySchema.parse(response);
   return {
     ...result,
     question,

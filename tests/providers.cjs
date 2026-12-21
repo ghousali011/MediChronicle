@@ -82,6 +82,31 @@ global.fetch = async (url, options) => {
   }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
+  if (body.includes("synthetic-history")) {
+    const request = JSON.parse(body);
+    const { input } = JSON.parse(request.contents[0].parts[0].text);
+    if (
+      !request.systemInstruction.parts[0].text.includes(
+        "one integrated clinical overview",
+      )
+    )
+      return Response.json({}, { status: 400 });
+    const ids = input.records
+      ? input.records.map((r) => r.source)
+      : input.briefs.flatMap((b) => b.sources);
+    const answer = input.partial
+      ? "synthetic-history"
+      : "Reviewed " + new Set(ids).size + " prescriptions";
+    const sources = input.partial ? ids : [ids[0], ids.at(-1), 201];
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: JSON.stringify({ answer, sources }) }] },
+        },
+      ],
+    });
+  }
   if (url.endsWith("/gemini-other:generateContent")) {
     return Response.json({
       candidates: [

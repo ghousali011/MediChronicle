@@ -4,6 +4,7 @@ import { api, Data, Logo, RecordCard, Details, useTask } from "../ui";
 export default function Shared() {
   const [view, set] = useState<Data>(),
     [seconds, tick] = useState(0),
+    [overview, setOverview] = useState<Data>(),
     [answer, reply] = useState<Data>();
   const { run, notice, busy } = useTask();
   useEffect(() => {
@@ -15,6 +16,7 @@ export default function Shared() {
       clearInterval(timer);
       set({ error: true });
       reply(undefined);
+      setOverview(undefined);
     }
     api("shared", { token })
       .then((r) => {
@@ -70,7 +72,7 @@ export default function Shared() {
             const summary =
               (e.nativeEvent as SubmitEvent).submitter?.id === "summary";
             run(async () =>
-              reply(
+              (summary ? setOverview : reply)(
                 await api("sharedAsk", {
                   token: location.hash.slice(1),
                   ...data,
@@ -84,7 +86,10 @@ export default function Shared() {
           <h3>Gemini with Groq fallback • Selected records only</h3>
           {has("Questions") && (
             <>
-              <input name="question" placeholder="Ask about these records" />
+              <input
+                name="question"
+                placeholder="Ask about a specific medicine, symptom or test"
+              />
               <button disabled={busy}>Ask AI</button>
             </>
           )}
@@ -103,28 +108,41 @@ export default function Shared() {
                 ))}
               </select>
               <button id="summary" disabled={busy}>
-                Generate summary
+                Generate one overview of all {view.records.length} shared
+                records
               </button>
             </>
           )}
-          {answer && (
-            <>
-              <p>{answer.answer}</p>
-              <div className="row">
-                {answer.sources.map((n: number) => (
-                  <a
-                    key={n}
-                    href={"#source-" + n}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      document.getElementById("source-" + n)?.scrollIntoView();
-                    }}
-                  >
-                    Source {n}
-                  </a>
-                ))}
-              </div>
-            </>
+          {[overview, answer].map(
+            (item, index) =>
+              item && (
+                <section className="stack" key={index}>
+                  <strong>
+                    {index === 0
+                      ? "Clinical overview • " +
+                        item.recordCount +
+                        " shared records"
+                      : item.question}
+                  </strong>
+                  <p>{item.answer}</p>
+                  <div className="row">
+                    {item.sources.map((n: number) => (
+                      <a
+                        key={n}
+                        href={"#source-" + n}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          document
+                            .getElementById("source-" + n)
+                            ?.scrollIntoView();
+                        }}
+                      >
+                        Source {n}
+                      </a>
+                    ))}
+                  </div>
+                </section>
+              ),
           )}
           <small>AI output may contain errors. Check original records.</small>
         </form>

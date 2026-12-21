@@ -456,9 +456,10 @@ export default function Page() {
               <Sparkles className="icon" />
               <h2>Ask about {profile.data.Name}’s history</h2>
               <p>
-                Gemini, or Groq if Gemini fails, uses health profile details and
-                up to 40 matching records. Check answers against your originals.
-                This is not medical advice.
+                Gemini, or Groq if Gemini fails, uses health profile details.
+                Summaries include all clinical records. Questions use up to 40
+                matching records. Check answers against your originals. This is
+                not medical advice.
               </p>
               <textarea
                 name="question"
@@ -476,6 +477,9 @@ export default function Page() {
             {chats.map((e) => (
               <div key={e.id} className="panel stack">
                 <strong>{e.data.question}</strong>
+                {e.data.recordCount != null && (
+                  <small>Overview across {e.data.recordCount} records</small>
+                )}
                 <p>{e.data.answer}</p>
                 <div className="row">
                   {e.data.links.map((id: string, i: number) => (

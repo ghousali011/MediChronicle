@@ -683,6 +683,31 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "one doctor overview covers 200 shared prescriptions across batches and excludes private records",
+    async () => {
+      const { rows } = await sql.query(
+        `INSERT INTO "Entry" (id,version,"profileId",kind,date,data)
+      SELECT 'rx-'||i,'version-'||i,$1,'Prescription',now()-i*interval '1 day',
+      jsonb_build_object('Medicines',case when i=201 then 'private-marker' else 'synthetic-history'||repeat('a',650) end)
+      FROM generate_series(1,201) i RETURNING id`,
+        [profileId],
+      );
+      const selected = rows.map((r) => r.id).filter((id) => id !== "rx-201");
+      const token = await share(["Summary"], selected);
+      for (const specialty of ["Full history", "Cardiology"]) {
+        const result = await guest("sharedAsk", {
+          ...token,
+          specialty,
+          summary: true,
+        });
+        assert.equal(result.recordCount, 200);
+        assert.equal(result.answer, "Reviewed 200 prescriptions");
+        assert.deepEqual(result.sources, [1, 200]);
+      }
+      await guest("sharedAsk", { ...token, question: "Show more" }, 403);
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);
