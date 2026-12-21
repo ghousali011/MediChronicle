@@ -82,6 +82,31 @@ global.fetch = async (url, options) => {
   }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
+  if (body.includes("follow-up check")) {
+    const { input } = JSON.parse(JSON.parse(body).contents[0].parts[0].text);
+    if (
+      input.history?.[0]?.answer !== "Earlier answer" ||
+      input.records.length !== 1
+    )
+      return Response.json({}, { status: 400 });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  answer: "Context received",
+                  sources: [],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  }
   if (body.includes("synthetic-history")) {
     const request = JSON.parse(body);
     const { input } = JSON.parse(request.contents[0].parts[0].text);

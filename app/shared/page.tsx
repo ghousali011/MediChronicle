@@ -1,45 +1,115 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api, Data, Logo, RecordCard, Details, useTask } from "../ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  Clock,
+  ChevronRight,
+  MessagesSquare,
+  Sparkles,
+  Search,
+  Send,
+  X,
+  Plus,
+  Files,
+} from "lucide-react";
+import { api, Data, Logo, Details, Modal, RecordCard, useTask } from "../ui";
+import "./portal.css";
+
+const labels: Record<string, string> = {
+  Prescription: "Prescriptions",
+  Lab: "Lab reports",
+  Visit: "Medical visits",
+  Medication: "Medications",
+  Allergy: "Allergies",
+  Procedure: "Procedures",
+  Diagnosis: "Diagnoses",
+  Symptom: "Symptoms",
+  Document: "Documents",
+};
+const category = (e: Data) =>
+  ["Prescribed", "Taken"].includes(e.kind) ? "Medication" : e.kind;
+const provider = (e: Data) =>
+  e.data.Doctor || e.data.Laboratory || e.data.Clinic || e.data.Hospital;
+const specialties = [
+  "General physician",
+  "Cardiology",
+  "Dermatology",
+  "Medication",
+  "Laboratory",
+  "Full history",
+];
+const suggestions = [
+  "Which chronic conditions are documented?",
+  "Which antibiotics were prescribed?",
+  "Were any drug reactions recorded?",
+  "What changed in the lab results?",
+  "Which medicines were prescribed in the past six months?",
+];
+const day = (e: Data) => e.date.slice(0, 10);
+const stamp = (n: number) =>
+  Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
+function demographics(d: Data) {
+  const birth = new Date(d["Birth date"]),
+    now = new Date();
+  const age =
+    now.getUTCFullYear() -
+    birth.getUTCFullYear() -
+    Number(
+      now.toISOString().slice(5, 10) < String(d["Birth date"]).slice(5, 10),
+    );
+  return [
+    age >= 0 && age < 150 ? age + " years" : null,
+    d.Gender,
+    d["Blood group"],
+  ]
+    .filter(Boolean)
+    .join("  •  ");
+}
 export default function Shared() {
   const [view, set] = useState<Data>(),
-    [seconds, tick] = useState(0),
-    [overview, setOverview] = useState<Data>(),
-    [answer, reply] = useState<Data>();
-  const { run, notice, busy } = useTask();
+    [seconds, tick] = useState(0);
   useEffect(() => {
     const token = location.hash.slice(1);
     let alive = true,
-      timer: ReturnType<typeof setInterval>;
+      timer: ReturnType<typeof setInterval>,
+      checking = false;
     function stop() {
+      if (!alive) return;
       alive = false;
       clearInterval(timer);
       set({ error: true });
-      reply(undefined);
-      setOverview(undefined);
     }
     api("shared", { token })
       .then((r) => {
         if (!alive) return;
         const update = () => {
-          const left = Math.ceil((+new Date(r.expires) - Date.now()) / 1000);
+          const left = Math.ceil((Date.parse(r.expires) - Date.now()) / 1000);
           if (left <= 0) stop();
           else tick(left);
         };
-        set(r);
+        set({ ...r, token });
         update();
+        if (!alive) return;
         let count = 0;
         timer = setInterval(() => {
           update();
-          if (++count % 5 === 0) api("heartbeat", { token }).catch(stop);
+          if (alive && ++count % 5 === 0 && !checking) {
+            checking = true;
+            api("heartbeat", { token, snapshot: r.snapshot })
+              .catch(stop)
+              .finally(() => {
+                checking = false;
+              });
+          }
         }, 1000);
       })
       .catch(stop);
     window.addEventListener("pagehide", stop);
+    window.addEventListener("hashchange", stop);
     return () => {
       alive = false;
       clearInterval(timer);
       window.removeEventListener("pagehide", stop);
+      window.removeEventListener("hashchange", stop);
     };
   }, []);
   if (!view || view.error)
@@ -51,120 +121,543 @@ export default function Shared() {
         </h2>
       </main>
     );
-  const has = (s: string) => view.scope.includes(s);
-  return (
-    <main className="stack max-w-3xl">
-      <div className="spread">
-        <Logo />
-        <span className="badge">
-          Read only • {Math.floor(seconds / 60)}m {seconds % 60}s left
-        </span>
+  return <Portal view={view} seconds={seconds} />;
+}
+function Portal({ view, seconds }: { view: Data; seconds: number }) {
+  const { data, token, snapshot } = view,
+    records: Data[] = view.records;
+  const has = (scope: string) => view.scope.includes(scope);
+  const groups = Object.keys(labels).filter((k) =>
+    records.some((e) => category(e) === k),
+  );
+  const [tab, select] = useState(""),
+    [global, search] = useState(""),
+    [query, filter] = useState(""),
+    [doctor, choose] = useState(""),
+    [from, start] = useState(""),
+    [to, end] = useState(""),
+    [old, sort] = useState(false);
+  const [detail, show] = useState<Data>(),
+    [chat, open] = useState(false),
+    [threads, save] = useState<Data[][]>([[]]),
+    [index, switchTo] = useState(0),
+    [draft, type] = useState("");
+  const [specialty, focus] = useState(specialties[0]),
+    [summaries, cache] = useState<Data>({}),
+    [summaryPanel, expand] = useState(false);
+  const { run, busy, notice } = useTask(),
+    conversation = threads[index],
+    summary = summaries[specialty];
+  const log = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [conversation, chat]);
+  function go(k: string, term = "") {
+    select(k);
+    search("");
+    filter(term);
+    choose("");
+    start("");
+    end("");
+    sort(false);
+    window.scrollTo(0, 0);
+  }
+  const matches = (e: Data, q: string) =>
+    [labels[category(e)], e.kind, day(e), e.status, ...Object.values(e.data)]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.trim().toLowerCase());
+  const items = records.filter((e) => category(e) === tab);
+  const filtered = items.filter(
+    (e) =>
+      matches(e, query) &&
+      (!doctor || provider(e) === doctor) &&
+      (!from || day(e) >= from) &&
+      (!to || day(e) <= to),
+  );
+  if (old) filtered.reverse();
+  const providers = [...new Set(items.map(provider).filter(Boolean))];
+  function rows(list: Data[]) {
+    return list.map((e) => {
+      const d = e.data;
+      const title =
+        d.Diagnosis ||
+        d["Documented diagnosis"] ||
+        d.Reason ||
+        d.Medicine ||
+        d.Allergen ||
+        d.Procedure ||
+        d.Condition ||
+        d.Symptom ||
+        d.Title ||
+        provider(e) ||
+        labels[category(e)];
+      return (
+        <button className="entry" key={e.ref} onClick={() => show(e)}>
+          <span>
+            <small>{day(e)}</small>
+            <br />
+            {e.kind === "Lab" ? "Lab report" : e.kind}
+          </span>
+          <span>
+            <strong>{title}</strong>
+            <p>
+              {[
+                provider(e) !== title && provider(e),
+                d.Medicines || d.Results || d.Reaction || d.Strength || d.Notes,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+      );
+    });
+  }
+  function response(r: Data) {
+    return (
+      <div className="stack">
+        <p>{r.answer}</p>
+        <div className="row">
+          {r.sources.map((n: number) => (
+            <button key={n} onClick={() => show(records[n - 1])}>
+              Source {n}
+            </button>
+          ))}
+        </div>
       </div>
-      <h1>{view.data.Name || "Shared history"}</h1>
-      <Details data={view.data} />
-      {notice}
-      {(has("Questions") || has("Summary")) && (
-        <form
-          className="stack panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const data = Object.fromEntries(new FormData(e.currentTarget));
-            const summary =
-              (e.nativeEvent as SubmitEvent).submitter?.id === "summary";
-            run(async () =>
-              (summary ? setOverview : reply)(
-                await api("sharedAsk", {
-                  token: location.hash.slice(1),
-                  ...data,
-                  ...(!summary ? { specialty: null } : {}),
-                  summary,
-                }),
-              ),
-            );
-          }}
-        >
-          <h3>Gemini with Groq fallback • Selected records only</h3>
-          {has("Questions") && (
-            <>
-              <input
-                name="question"
-                placeholder="Ask about a specific medicine, symptom or test"
-              />
-              <button disabled={busy}>Ask AI</button>
-            </>
+    );
+  }
+  function ask(question: string) {
+    if (!question.trim() || busy) return;
+    run(async () => {
+      const result = await api("sharedAsk", {
+        token,
+        snapshot,
+        question,
+        history: conversation.slice(-8).map((r) => ({
+          question: r.question,
+          answer: r.answer.slice(0, 3000),
+        })),
+      });
+      save((prev) => prev.map((t, i) => (i === index ? [...t, result] : t)));
+      type("");
+    });
+  }
+  const clock = (
+    <span className="badge">
+      <Clock size={14} className="inline" /> Read only · {stamp(seconds)} left
+    </span>
+  );
+  return (
+    <div className={"portal " + (chat ? "withChat" : "")}>
+      <main className="stack">
+        <div className="spread portalTop">
+          <Logo />
+          {clock}
+        </div>
+        <section className="hero stack">
+          <div className="spread">
+            <div>
+              <span className="eyebrow">Shared patient history</span>
+              <h1>{data.Name || "Patient overview"}</h1>
+              <p>{demographics(data)}</p>
+            </div>
+            <div className="row">
+              {has("Summary") && (
+                <button
+                  onClick={() => {
+                    go("");
+                    expand(true);
+                  }}
+                >
+                  <Sparkles size={17} />
+                  AI summary
+                </button>
+              )}
+              {has("Questions") && (
+                <button onClick={() => open(true)}>
+                  <MessagesSquare size={17} />
+                  Open AI chat
+                </button>
+              )}
+            </div>
+          </div>
+          {(data.Allergies || data.Conditions) && (
+            <div className="grid2">
+              {data.Allergies && (
+                <div>
+                  <p>Allergies</p>
+                  {data.Allergies}
+                </div>
+              )}
+              {data.Conditions && (
+                <div>
+                  <p>Conditions</p>
+                  {data.Conditions}
+                </div>
+              )}
+            </div>
           )}
-          {has("Summary") && (
-            <>
-              <select name="specialty">
-                {[
-                  "General physician",
-                  "Cardiology",
-                  "Dermatology",
-                  "Medication",
-                  "Laboratory",
-                  "Full history",
-                ].map((x) => (
-                  <option key={x}>{x}</option>
+        </section>
+        {records.length > 0 && (
+          <div className="portalSearch">
+            <Search size={19} />
+            <input
+              type="search"
+              aria-label="Search all shared records"
+              placeholder="Search all shared records"
+              value={global}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+        )}
+        {global.trim() && (
+          <section className="panel stack">
+            <div className="spread">
+              <h3>Search results</h3>
+              <button onClick={() => search("")}>Clear</button>
+            </div>
+            {!records.some((e) => matches(e, global)) && (
+              <p>No matching records</p>
+            )}
+            {groups.map((k) => {
+              const count = records.filter(
+                (e) => category(e) === k && matches(e, global),
+              ).length;
+              return (
+                count > 0 && (
+                  <button
+                    className="spread"
+                    key={k}
+                    onClick={() => go(k, global)}
+                  >
+                    {labels[k]}
+                    <span className="badge">{count}</span>
+                  </button>
+                )
+              );
+            })}
+          </section>
+        )}
+        <div className="row" role="navigation" aria-label="Shared records">
+          {["", ...groups].map((k) => (
+            <button
+              key={k}
+              aria-current={tab === k ? "page" : undefined}
+              className={tab === k ? "primary" : ""}
+              onClick={() => go(k)}
+            >
+              {labels[k] || "Overview"}
+            </button>
+          ))}
+        </div>
+        {!chat && !detail && notice}
+        {!tab ? (
+          <>
+            {summaryPanel && has("Summary") && (
+              <section className="panel stack">
+                <div className="spread">
+                  <h3>Clinical overview</h3>
+                  <button
+                    aria-label="Hide summary"
+                    onClick={() => expand(false)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="grid2">
+                  <select
+                    aria-label="Summary focus"
+                    value={specialty}
+                    onChange={(e) => focus(e.target.value)}
+                  >
+                    {specialties.map((k) => (
+                      <option key={k}>{k}</option>
+                    ))}
+                  </select>
+                  {!summary && (
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          const result = await api("sharedAsk", {
+                            token,
+                            snapshot,
+                            specialty,
+                            summary: true,
+                          });
+                          cache((prev) => ({ ...prev, [specialty]: result }));
+                        })
+                      }
+                    >
+                      Generate summary
+                    </button>
+                  )}
+                </div>
+                {summary && response(summary)}
+                <small>
+                  Gemini with Groq fallback · Check AI output against original
+                  records.
+                </small>
+              </section>
+            )}
+            {Object.values(data).some(Boolean) && (
+              <details className="panel">
+                <summary>Shared profile details</summary>
+                <Details data={data} />
+              </details>
+            )}
+            {groups.length > 0 && (
+              <>
+                <div className="cards">
+                  {groups.map((k) => (
+                    <button className="metric" key={k} onClick={() => go(k)}>
+                      <Files size={18} />
+                      {labels[k]}
+                      <strong>
+                        {records.filter((e) => category(e) === k).length}
+                      </strong>
+                    </button>
+                  ))}
+                </div>
+                <section className="panel">
+                  <h3>Recent activity</h3>
+                  {rows(records.slice(0, 5))}
+                </section>
+              </>
+            )}
+          </>
+        ) : (
+          <section className="panel stack">
+            <div className="spread">
+              <h2>
+                {labels[tab]} · {filtered.length}
+              </h2>
+              <button onClick={() => go(tab)}>Reset filters</button>
+            </div>
+            <div className="filters">
+              <label>
+                Search this tab
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => filter(e.target.value)}
+                />
+              </label>
+              {providers.length > 0 && (
+                <label>
+                  Doctor or facility
+                  <select
+                    value={doctor}
+                    onChange={(e) => choose(e.target.value)}
+                  >
+                    <option value="">All</option>
+                    {providers.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                From
+                <input
+                  type="date"
+                  value={from}
+                  onChange={(e) => start(e.target.value)}
+                />
+              </label>
+              <label>
+                To
+                <input
+                  type="date"
+                  value={to}
+                  onChange={(e) => end(e.target.value)}
+                />
+              </label>
+              <label>
+                Sort by
+                <select
+                  value={old ? "old" : "new"}
+                  onChange={(e) => sort(e.target.value === "old")}
+                >
+                  <option value="new">Newest first</option>
+                  <option value="old">Oldest first</option>
+                </select>
+              </label>
+            </div>
+            <div>
+              {filtered.length ? (
+                rows(filtered)
+              ) : (
+                <p>No records match these filters.</p>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+      {chat && (
+        <section className="consult" aria-label="AI chat">
+          <div className="stack">
+            <div className="spread">
+              <h3>AI chat</h3>
+              {clock}
+              <button aria-label="Close chat" onClick={() => open(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="threadSwitch">
+              <select
+                aria-label="Conversations"
+                disabled={busy}
+                value={index}
+                onChange={(e) => {
+                  switchTo(+e.target.value);
+                  type("");
+                }}
+              >
+                {threads.map((t, i) => (
+                  <option key={i} value={i}>
+                    {i + 1}. {t[0]?.question || "New conversation"}
+                  </option>
                 ))}
               </select>
-              <button id="summary" disabled={busy}>
-                Generate one overview of all {view.records.length} shared
-                records
+              <button
+                disabled={busy || !conversation.length}
+                onClick={() => {
+                  save([...threads, []]);
+                  switchTo(threads.length);
+                  type("");
+                }}
+              >
+                <Plus size={16} />
+                New chat
               </button>
-            </>
-          )}
-          {[overview, answer].map(
-            (item, index) =>
-              item && (
-                <section className="stack" key={index}>
-                  <strong>
-                    {index === 0
-                      ? "Clinical overview • " +
-                        item.recordCount +
-                        " shared records"
-                      : item.question}
-                  </strong>
-                  <p>{item.answer}</p>
-                  <div className="row">
-                    {item.sources.map((n: number) => (
-                      <a
-                        key={n}
-                        href={"#source-" + n}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          document
-                            .getElementById("source-" + n)
-                            ?.scrollIntoView();
-                        }}
-                      >
-                        Source {n}
-                      </a>
-                    ))}
-                  </div>
-                </section>
-              ),
-          )}
-          <small>AI output may contain errors. Check original records.</small>
-        </form>
-      )}
-      {view.records.map((e: Data) => (
-        <RecordCard key={e.ref} e={e}>
-          {e.mime && (
-            <button
-              onClick={() =>
-                run(() =>
-                  api("sharedFile", {
-                    ref: e.ref,
-                    token: location.hash.slice(1),
-                  }),
-                )
-              }
+            </div>
+          </div>
+          <div ref={log} className="stack chatLog" aria-live="polite">
+            {!conversation.length && (
+              <>
+                <h3>Ask about the shared history</h3>
+                {suggestions.map((q) => (
+                  <button key={q} disabled={busy} onClick={() => ask(q)}>
+                    {q}
+                  </button>
+                ))}
+              </>
+            )}
+            {conversation.map((r, i) => (
+              <div key={i} className="stack">
+                <strong>{r.question}</strong>
+                {response(r)}
+              </div>
+            ))}
+          </div>
+          <div className="stack">
+            {!detail && notice}
+            <form
+              className="threadSwitch"
+              onSubmit={(e) => {
+                e.preventDefault();
+                ask(draft);
+              }}
             >
-              Download original
-            </button>
-          )}
-        </RecordCard>
-      ))}
-    </main>
+              <input
+                aria-label="Question"
+                disabled={busy}
+                maxLength={1500}
+                placeholder="Ask about these records…"
+                value={draft}
+                onChange={(e) => type(e.target.value)}
+              />
+              <button
+                className="primary"
+                aria-label="Send"
+                disabled={busy || !draft.trim()}
+              >
+                <Send size={18} />
+              </button>
+            </form>
+            <small>
+              Gemini with Groq fallback · Verify answers against records. Chats
+              clear on reload or when access ends.
+            </small>
+          </div>
+        </section>
+      )}
+      {detail && (
+        <Modal close={() => show(undefined)}>
+          <RecordCard e={detail}>
+            {detail.mime?.startsWith("image/") && (
+              <OriginalImage
+                token={token}
+                snapshot={snapshot}
+                id={detail.ref}
+              />
+            )}
+            {detail.mime && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run(() =>
+                    api("sharedFile", { token, snapshot, ref: detail.ref }),
+                  )
+                }
+              >
+                Download original
+              </button>
+            )}
+          </RecordCard>
+          {notice}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function OriginalImage({
+  token,
+  snapshot,
+  id,
+}: {
+  token: string;
+  snapshot: string;
+  id: string;
+}) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let url = "";
+    fetch("/api/sharedFile", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "x-mc": "1" },
+      body: JSON.stringify({ token, snapshot, ref: id }),
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error();
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSrc("failed");
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [token, snapshot, id]);
+  return src && src !== "failed" ? (
+    <img
+      src={src}
+      alt="Original shared document"
+      onError={() => setSrc("failed")}
+    />
+  ) : (
+    <small>{src ? "Preview unavailable" : "Loading original…"}</small>
   );
 }

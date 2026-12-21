@@ -1,0 +1,167 @@
+.portal {
+  overflow-wrap: anywhere;
+}
+.portal main {
+  max-width: 1180px;
+  padding-top: 0;
+}
+.portalTop {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f4f8f9;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.portal .hero {
+  padding: 26px;
+}
+.portal .hero h1 {
+  margin: 5px 0;
+}
+.portalSearch {
+  position: relative;
+}
+.portalSearch svg {
+  position: absolute;
+  left: 15px;
+  top: 15px;
+  color: var(--teal);
+}
+.portalSearch input[type="search"] {
+  padding-left: 45px;
+}
+.portal .metric {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 16px;
+}
+.metric strong {
+  font-size: 22px;
+  color: var(--teal);
+  margin-left: auto;
+}
+.portal .entry {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+  padding: 16px 4px;
+  align-items: center;
+}
+.portal .entry span:nth-child(2) > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.portal .entry svg {
+  color: var(--teal);
+}
+.portal h3 + .entry {
+  margin-top: 14px;
+}
+.portal summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.portal details[open] summary {
+  margin-bottom: 14px;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+}
+.filters label {
+  min-width: 0;
+}
+.withChat {
+  padding-right: 410px;
+}
+.consult {
+  position: fixed;
+  right: 0;
+  top: 0;
+  height: 100dvh;
+  width: 410px;
+  z-index: 6;
+  background: white;
+  border-left: 1px solid var(--line);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  padding: 18px;
+  box-shadow: -6px 0 24px #102e4309;
+}
+.consult .stack {
+  gap: 12px;
+}
+.threadSwitch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.chatLog {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 2px;
+  border-block: 1px solid var(--line);
+}
+.chatLog strong {
+  justify-self: end;
+  background: #e1f5ef;
+  color: #005651;
+  border-radius: 14px 14px 2px 14px;
+  padding: 12px;
+}
+.chatLog button {
+  justify-content: start;
+  text-align: left;
+}
+@media (max-width: 960px) {
+  .withChat {
+    padding-right: 0;
+  }
+  .consult {
+    width: 100%;
+    padding: 14px;
+  }
+  body:has(.consult) {
+    overflow: hidden;
+  }
+  .withChat main {
+    visibility: hidden;
+  }
+}
+@media (max-width: 540px) {
+  .portalTop .logo {
+    font-size: 16px;
+    gap: 5px;
+  }
+  .portalTop .logo svg {
+    width: 28px;
+    height: 28px;
+    padding: 4px;
+  }
+  .portal .badge {
+    letter-spacing: 0;
+    font-size: 11px;
+  }
+  .portal .entry {
+    grid-template-columns: 90px minmax(0, 1fr) auto;
+  }
+  .portal .metric {
+    flex-wrap: wrap;
+    padding: 10px;
+  }
+  .portal .panel {
+    padding: 15px;
+  }
+  .portal .hero {
+    padding: 18px;
+  }
+}

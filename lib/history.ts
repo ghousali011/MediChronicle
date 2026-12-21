@@ -58,8 +58,9 @@ async function answerHistory(
   question: string,
   profile: unknown,
   records: Entry[],
+  history?: unknown,
 ) {
-  const common = { today: new Date(), question, profile };
+  const common = { today: new Date(), question, profile, history };
   type Item = ReturnType<typeof publicEntry> & {
     repeats?: { source: number; date: Date }[];
   };
@@ -162,7 +163,20 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
       ? "Specialty"
       : "Summary"
     : "Question";
-  return answerHistory(task, question, data, records);
+  const history =
+    task === "Question"
+      ? z
+          .array(
+            z.object({
+              question: z.string().max(1500),
+              answer: z.string().max(3000),
+            }),
+          )
+          .max(8)
+          .optional()
+          .parse(b.history)
+      : undefined;
+  return answerHistory(task, question, data, records, history);
 }
 export async function shared(action: string, b: Body) {
   const hash = digest(z.string().length(43).parse(b.token));
@@ -195,12 +209,22 @@ export async function shared(action: string, b: Body) {
     },
     orderBy: [{ date: "desc" }, { id: "asc" }],
   });
+  const snapshot = digest(
+    JSON.stringify([hash, data, records.map((e) => e.version)]),
+  );
+  if (b.snapshot !== undefined)
+    check(
+      snapshot === b.snapshot,
+      "Shared information changed. Reopen the link.",
+      410,
+    );
   if (action !== "heartbeat")
     await db.access.create({ data: { shareId: s.id, action } });
   if (action === "heartbeat") return { ok: true };
   if (action === "shared")
     return {
       data,
+      snapshot,
       expires: s.expires,
       scope: s.scope,
       records: records.map((e, i) => ({

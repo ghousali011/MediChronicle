@@ -569,7 +569,9 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         ids: [item.id],
       });
       const token = url.split("#")[1];
-      assert.equal((await guest("shared", { token })).records.length, 1);
+      const original = await guest("shared", { token });
+      assert.equal(original.records.length, 1);
+      await guest("heartbeat", { token, snapshot: original.snapshot });
       await c("edit", {
         ...entry,
         id: item.id,
@@ -577,6 +579,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         data: { Doctor: "Changed" },
       });
       assert.equal((await guest("shared", { token })).records.length, 0);
+      await guest("heartbeat", { token, snapshot: original.snapshot }, 410);
       await c(
         "deleteAccount",
         { profileId: pid, password: "wrong-password" },
@@ -737,6 +740,31 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       });
       assert.equal(data.answer, "Reviewed 80 prescriptions");
       assert.deepEqual(data.links, ["repeat-1", "repeat-80"]);
+    },
+  );
+  await t.test(
+    "shared follow-ups forward bounded chat context with current permissions",
+    async () => {
+      const session = await share(["Questions"]);
+      const { snapshot } = await guest("shared", session);
+      const request = {
+        ...session,
+        snapshot,
+        question: "follow-up check",
+        history: [{ question: "Earlier question", answer: "Earlier answer" }],
+      };
+      await guest(
+        "sharedAsk",
+        { ...request, history: Array(9).fill(request.history[0]) },
+        400,
+      );
+      const answer = await guest("sharedAsk", request);
+      assert.equal(answer.answer, "Context received");
+      await guest(
+        "sharedAsk",
+        { ...request, summary: true, specialty: "Full history" },
+        403,
+      );
     },
   );
   await t.test(
