@@ -1,3 +1,4 @@
+import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -269,7 +270,7 @@ export async function patient(
     await db.share.create({
       data: { profileId, scope, versions, hash: digest(raw), expires },
     });
-    return { url: process.env.APP_URL + "/shared#" + raw, expires };
+    return { url: appOrigin() + "/shared#" + raw, expires };
   }
   if (action === "revoke") {
     await db.share.update({

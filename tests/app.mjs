@@ -75,7 +75,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     STORAGE_PROVIDER: local ? "local" : "r2",
     LOCAL_UPLOAD_DIR: join(root, "uploads"),
     DB_SCHEMA: schema,
-    APP_URL: origin,
+    APP_URL: `  "${origin}/"  `,
     DATABASE_URL: url.href,
     KEY_SECRET: randomBytes(32).toString("hex"),
     SESSION_SECRET: randomBytes(32).toString("hex"),
@@ -110,6 +110,27 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     if (await fetch(origin).catch(() => false)) break;
     await delay(200);
   }
+  await t.test(
+    "normalized application URL still rejects foreign origins and missing headers",
+    async () => {
+      for (const [headers, message] of [
+        [
+          { origin: "https://another.vercel.app", "x-mc": "1" },
+          /does not match/,
+        ],
+        [{ "x-mc": "1" }, /origin is missing/],
+        [{ origin }, /X-MC/],
+      ]) {
+        const r = await fetch(origin + "/api/me", {
+          method: "POST",
+          headers,
+          body: "{}",
+        });
+        assert.equal(r.status, 403);
+        assert.match((await r.json()).error, message);
+      }
+    },
+  );
   const a = session(),
     b = session(),
     admin = session(),

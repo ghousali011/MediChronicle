@@ -85,3 +85,9 @@ Import the GitHub repository as a Next.js project with Node.js 24. Configure the
 ## Code map
 
 The patient experience lives in app/, administration in app/admin and temporary access in app/shared. POST actions under app/api/[action] check origin, session, rate limits and role before dispatch. lib/history.ts handles profile ownership and share scopes. lib/ai.ts routes Gemini traffic. lib/storage.ts handles private files. prisma/ contains the schema and migration. Structured fields in JSON are grouped by typed clinical event, with separate prescribed and taken entries. This is not a FHIR implementation.
+
+### Troubleshooting a 403 on login or registration
+
+Check the Production deployment's APP_URL against the origin in the browser address bar. Set the value to the full HTTPS origin only. Redeploy after changing environment settings. A trailing slash, surrounding whitespace and a matching pair of quotes are normalized. When APP_URL is empty in Vercel Production, the app uses the platform-provided VERCEL_PROJECT_PRODUCTION_URL if available. For a custom domain, set APP_URL explicitly.
+
+Use the site's canonical domain for sign-in. A preview URL or alternate domain will fail the origin check when it differs from the configured site. Requests still require the X-MC header. A signed-out POST to /api/me with the correct headers returns 401 and "Sign in to continue" after the request passes origin and database rate-limit checks.

@@ -1,3 +1,4 @@
+import { checkRequest } from "../../../lib/origin";
 import { NextRequest } from "next/server";
 import { auth, current } from "../../../lib/auth";
 import { admin } from "../../../lib/admin";
@@ -16,10 +17,7 @@ export async function POST(
     });
   try {
     const { action } = await params;
-    check(
-      req.headers.get("origin") === process.env.APP_URL &&
-        req.headers.get("x-mc") === "1",
-    );
+    checkRequest(req.headers);
     await throttle(
       req.headers.get("x-vercel-forwarded-for") ?? "local",
       process.env.VERCEL ? 120 : 1000,

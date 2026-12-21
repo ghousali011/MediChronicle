@@ -1,3 +1,4 @@
+import { appOrigin } from "./origin";
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import { check } from "./db";
@@ -63,7 +64,7 @@ export async function sendLink(
   check(mail, "Email delivery has not been configured", 503);
   const action =
     purpose === "verify" ? "Verify your email" : "Reset your password";
-  const link = process.env.APP_URL + "/#" + purpose + "=" + value;
+  const link = appOrigin() + "/#" + purpose + "=" + value;
   await nodemailer.createTransport(mail.options).sendMail({
     from: { name: "MediChronicle", address: mail.from },
     to,

@@ -1,3 +1,4 @@
+import { appOrigin } from "./origin";
 import { mailConfig, sendLink } from "./mail";
 import { hash, verify } from "@node-rs/argon2";
 import { cookies } from "next/headers";
@@ -17,7 +18,7 @@ async function issue(account: Account, purpose: "verify" | "reset" | "login") {
     (await cookies()).set("mc", value, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.APP_URL!.startsWith("https:"),
+      secure: appOrigin().startsWith("https:"),
       path: "/",
       expires,
     });
