@@ -1,0 +1,156 @@
+import { api, Data, date, useTask } from "./ui";
+import { useState } from "react";
+import { kinds, scopes } from "../lib/fields";
+import QRCode from "qrcode";
+export default function Sharing({
+  records,
+  shares,
+  profileId,
+  reload,
+}: {
+  records: Data[];
+  shares: Data[];
+  profileId: string;
+  reload: () => Promise<void>;
+}) {
+  const [qr, show] = useState<Data>(),
+    [minutes, duration] = useState("60");
+  const { run, notice, busy } = useTask();
+  return (
+    <div className="grid2">
+      <form
+        className="panel stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          run(async () => {
+            const r = await api("share", {
+              profileId,
+              ids: f.getAll("record"),
+              scope: f.getAll("scope"),
+              minutes: Number(f.get("custom") || minutes),
+            });
+            show({
+              ...r,
+              image: await QRCode.toDataURL(r.url, { width: 300 }),
+            });
+            await reload();
+          });
+        }}
+      >
+        <h3>Select information</h3>
+        <p>
+          Anyone with the link can read selected records, including notes and
+          names inside them. Review the contents before sharing.
+        </p>
+        {scopes.map((s, i) => (
+          <label className="row" key={s}>
+            <input type="checkbox" name="scope" value={s} />
+            {
+              [
+                "Personal and contact details",
+                "Health profile except allergies",
+                "Profile allergies",
+                "Allow original downloads",
+                "Allow Gemini questions",
+                "Allow Gemini summaries",
+              ][i]
+            }
+          </label>
+        ))}
+        <h3>Records</h3>
+        {kinds.map((k) => {
+          const entries = records.filter((e) => e.kind === k);
+          return entries.length ? (
+            <details open key={k}>
+              <summary>
+                {k} ({entries.length})
+              </summary>
+              {entries.map((e) => (
+                <label className="row mt-2" key={e.id}>
+                  <input type="checkbox" name="record" value={e.id} />
+                  {date(e.date)} ·{" "}
+                  {String(Object.values(e.data).find(Boolean)).slice(0, 60)}
+                </label>
+              ))}
+            </details>
+          ) : null;
+        })}
+        <label>
+          Expires after
+          <select value={minutes} onChange={(e) => duration(e.target.value)}>
+            <option value="15">15 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="1440">24 hours</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        {minutes === "custom" && (
+          <label>
+            Minutes (up to 7 days)
+            <input required name="custom" type="number" min={1} max={10080} />
+          </label>
+        )}
+        {notice}
+        <button disabled={busy} className="primary">
+          Generate QR code
+        </button>
+      </form>
+      <div className="stack">
+        {qr && (
+          <div className="panel stack">
+            <h3>Scan to open history</h3>
+            <img src={qr.image} alt="Temporary medical history QR code" />
+            <p>Expires {date(qr.expires)}</p>
+            <button
+              onClick={() => run(() => navigator.clipboard.writeText(qr.url))}
+            >
+              Copy secure link
+            </button>
+            <button onClick={() => show(undefined)}>Hide code</button>
+          </div>
+        )}
+        <h3>Sharing history</h3>
+        {!shares.length && <p>No links created yet.</p>}
+        {shares.map((s) => (
+          <div className="panel stack" key={s.id}>
+            <strong>
+              {s.revoked
+                ? "Revoked"
+                : +new Date(s.expires) <= Date.now()
+                  ? "Expired"
+                  : "Active"}{" "}
+              · {s.versions.length} records
+            </strong>
+            <p>{s.scope.join(" · ")}</p>
+            <small>
+              {date(s.created)} – {date(s.expires)}
+            </small>
+            <details>
+              <summary>Access log ({s.accesses.length})</summary>
+              {s.accesses.map((a: Data) => (
+                <p key={a.id}>
+                  {date(a.at)} · {a.action}
+                </p>
+              ))}
+            </details>
+            {!s.revoked && +new Date(s.expires) > Date.now() && (
+              <button
+                className="danger"
+                onClick={() =>
+                  run(async () => {
+                    await api("revoke", { profileId, id: s.id });
+                    show(undefined);
+                    await reload();
+                  })
+                }
+              >
+                Revoke access
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

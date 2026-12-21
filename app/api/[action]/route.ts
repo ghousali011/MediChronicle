@@ -1,0 +1,76 @@
+import { NextRequest } from "next/server";
+import { auth, current } from "../../../lib/auth";
+import { admin } from "../../../lib/admin";
+import { patient, shared } from "../../../lib/history";
+import { Problem, check, throttle } from "../../../lib/db";
+import { z } from "zod";
+export const maxDuration = 120;
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ action: string }> },
+) {
+  const json = (body: unknown, status = 200) =>
+    Response.json(body, {
+      status,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  try {
+    const { action } = await params;
+    check(
+      req.headers.get("origin") === process.env.APP_URL &&
+        req.headers.get("x-mc") === "1",
+    );
+    await throttle(
+      req.headers.get("x-vercel-forwarded-for") ?? "local",
+      process.env.VERCEL ? 120 : 1000,
+    );
+    const form = req.headers.get("content-type")?.startsWith("multipart/")
+      ? await req.formData()
+      : null;
+    const b = z
+      .record(z.string(), z.unknown())
+      .parse(form ? JSON.parse(String(form.get("body"))) : await req.json());
+    if (
+      ["register", "login", "logout", "reset", "verify", "forgot"].includes(
+        action,
+      )
+    )
+      return json(await auth(action, b));
+    const user = await current();
+    if (["shared", "heartbeat", "sharedFile", "sharedAsk"].includes(action)) {
+      check(!user?.admin);
+      const r = await shared(action, b);
+      return r instanceof Response ? r : json(r);
+    }
+    check(user, "Sign in to continue", 401);
+    const { id, name, email, admin: isAdmin } = user;
+    if (action === "me") return json({ name, email, admin: isAdmin });
+    if (isAdmin) return json(await admin(action, b, id));
+    check(
+      ![
+        "overview",
+        "configure",
+        "suspend",
+        "addKey",
+        "deleteKey",
+        "updateKey",
+      ].includes(action),
+    );
+    const file = form?.get("file");
+    const result = await patient(
+      action,
+      b,
+      id,
+      file instanceof File ? file : undefined,
+    );
+    return result instanceof Response ? result : json(result);
+  } catch (err) {
+    if (err instanceof Problem) return json({ error: err.message }, err.status);
+    if (err instanceof z.ZodError || err instanceof SyntaxError)
+      return json({ error: "Check the supplied fields and try again." }, 400);
+    return json(
+      { error: "Operation failed. Check service configuration and retry." },
+      500,
+    );
+  }
+}

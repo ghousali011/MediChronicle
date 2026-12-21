@@ -1,0 +1,103 @@
+CREATE TABLE "Account" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "email" TEXT NOT NULL UNIQUE,
+  "name" TEXT NOT NULL,
+  "password" TEXT NOT NULL,
+  "admin" BOOLEAN NOT NULL DEFAULT false,
+  "suspended" BOOLEAN NOT NULL DEFAULT false,
+  "verified" BOOLEAN NOT NULL DEFAULT false,
+  "created" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "login" TIMESTAMP(3)
+);
+CREATE TABLE "Session" (
+  "hash" TEXT NOT NULL PRIMARY KEY,
+  "owner" TEXT NOT NULL,
+  FOREIGN KEY ("owner") REFERENCES "Account"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "purpose" TEXT NOT NULL,
+  "expires" TIMESTAMP(3) NOT NULL
+);
+CREATE TABLE "Profile" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "owner" TEXT NOT NULL,
+  FOREIGN KEY ("owner") REFERENCES "Account"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "data" JSONB NOT NULL
+);
+CREATE TABLE "Entry" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "profileId" TEXT NOT NULL,
+  FOREIGN KEY ("profileId") REFERENCES "Profile"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "kind" TEXT NOT NULL,
+  "date" TIMESTAMP(3) NOT NULL,
+  "data" JSONB NOT NULL,
+  "mime" TEXT,
+  "bytes" INTEGER NOT NULL DEFAULT 0,
+  "status" TEXT NOT NULL DEFAULT 'manual',
+  "extraction" JSONB,
+  "verifiedBy" TEXT,
+  "verifiedAt" TIMESTAMP(3),
+  "version" TEXT NOT NULL
+);
+CREATE TABLE "Share" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "hash" TEXT NOT NULL UNIQUE,
+  "profileId" TEXT NOT NULL,
+  FOREIGN KEY ("profileId") REFERENCES "Profile"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "scope" TEXT[] NOT NULL,
+  "versions" TEXT[] NOT NULL,
+  "created" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "expires" TIMESTAMP(3) NOT NULL,
+  "revoked" BOOLEAN NOT NULL DEFAULT false
+);
+CREATE TABLE "Access" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "shareId" TEXT NOT NULL,
+  FOREIGN KEY ("shareId") REFERENCES "Share"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "action" TEXT NOT NULL,
+  "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE "ApiKey" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "label" TEXT NOT NULL,
+  "suffix" TEXT NOT NULL,
+  "encrypted" TEXT NOT NULL,
+  "models" TEXT[] NOT NULL,
+  "enabled" BOOLEAN NOT NULL DEFAULT true,
+  "cooldown" TIMESTAMP(3),
+  "success" TIMESTAMP(3),
+  "error" TEXT
+);
+CREATE TABLE "Preference" (
+  "scope" TEXT NOT NULL PRIMARY KEY,
+  "key" TEXT,
+  "success" TIMESTAMP(3),
+  "failure" TIMESTAMP(3),
+  "updated" TIMESTAMP(3) NOT NULL
+);
+CREATE TABLE "Usage" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "key" TEXT NOT NULL,
+  "model" TEXT NOT NULL,
+  "task" TEXT NOT NULL,
+  "latency" INTEGER NOT NULL,
+  "tokens" INTEGER NOT NULL,
+  "retry" INTEGER NOT NULL,
+  "outcome" TEXT NOT NULL,
+  "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE "Settings" (
+  "id" INTEGER NOT NULL PRIMARY KEY,
+  "data" JSONB NOT NULL
+);
+CREATE TABLE "Audit" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "actor" TEXT NOT NULL,
+  "action" TEXT NOT NULL,
+  "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE "Limit" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "count" INTEGER NOT NULL,
+  "expires" TIMESTAMP(3) NOT NULL
+);
+CREATE INDEX "Profile_owner_idx" ON "Profile"("owner"); CREATE INDEX "Entry_profileId_date_idx" ON "Entry"("profileId","date");
+CREATE TABLE "ConfigVersion" ("id" TEXT PRIMARY KEY, "actor" TEXT NOT NULL, "data" JSONB NOT NULL, "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);

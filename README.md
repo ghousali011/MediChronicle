@@ -1,2 +1,63 @@
 # MediChronicle
-Your entire medical history. One intelligent platform.
+
+**One Patient. One Medical History. Every Doctor Connected.**
+
+A Next.js App Router application for maintaining family health records and granting temporary, read-only access to selected information. Use synthetic data for demonstrations. See [project status](PROJECT_STATUS.md) before deployment.
+
+## Local setup
+
+Use Node.js 24, npm and PostgreSQL. Create an empty database and a separate local database with a name ending in `_test` for integration tests. From the repository root run
+
+```sh
+cp .env.example .env
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+Put the two separate outputs in SESSION_SECRET and KEY_SECRET in the ignored .env file. Keep them stable and backed up. Changing SESSION_SECRET invalidates sessions and links. Losing KEY_SECRET makes saved Gemini keys unreadable. Set DATABASE_URL and TEST_DATABASE_URL to the respective connection strings. Set APP_URL to the exact browser origin without a trailing slash. Use http://localhost:3000 locally and HTTPS in deployment.
+
+```sh
+npm ci
+npx prisma migrate deploy
+npm run dev
+```
+
+Open the app at the configured origin. Registration creates the primary profile. No database seed or default user is required. Manual records and QR links work without AI, email or storage credentials. For cross-device QR testing use a reachable HTTPS deployment.
+
+## Provision services
+
+- **First administrator** — Set ADMIN_EMAIL to an unused address and ADMIN_PASSWORD to a unique password of at least 14 characters in a trusted local shell or ignored .env file. Run `npm run admin` against the target database. Remove both bootstrap variables afterward. The script only creates new accounts. Sign in through the regular form to reach /admin.
+- **Gemini** — In Models & prompts, enter available Gemini model IDs and assign each task. The initial Flash ID is a configurable suggestion. In Gemini API keys, add a label, key and allowed models. Test the models, check Enabled and save. Repeat for fallback. The server probes generateContent availability. Confirm image, PDF and JSON support using the demo files. Keys are AES-256-GCM encrypted in PostgreSQL. The global router prefers a successful key per model and task, randomly chooses alternatives and limits requests to six attempts. Quota cooldown is one minute. Monitor usage and failures in AI usage.
+- **Cloudflare R2** — Create a private bucket with public access and custom domains disabled. Generate a bucket-scoped object read/write token with delete capability. Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from the S3 credentials. Only the server accesses objects. The app checks MIME and leading bytes, accepts PDF, PNG, JPEG and WebP by default and caps uploads at 4 decimal MB.
+- **Email** — Verify a sending domain in Resend. Set RESEND_API_KEY and EMAIL_FROM together. New accounts then require verification. Password reset and verification links expire after 30 minutes. If enabling email after local registration, use password reset to establish email ownership. Without these variables there is no email gate or password recovery.
+- **Database** — Use TLS, encrypted storage and backups on the managed service. Use a pooled runtime URL where appropriate and a direct migration URL for the migration command. No separate queue is used. Extraction runs in an explicit request with saved status.
+
+## Validation
+
+```sh
+npm run build
+npm run typecheck
+npm test
+npm run demo
+```
+
+Tests start the built server on loopback port 3137, create a unique schema in TEST_DATABASE_URL, run the migration SQL, exercise actual HTTP routes and remove that schema. The test process alone intercepts Google and S3 requests. Use an isolated local test database with schema creation permissions. The demo command writes two synthetic PDFs under demo/.
+
+## Vercel deployment
+
+Import the GitHub repository as a Next.js project with Node.js 24. Configure the runtime variables above separately per environment, using the final HTTPS origin for APP_URL. Keep bootstrap and test variables out of Vercel. Run `npx prisma migrate deploy` from a trusted machine or release job against the destination database before serving traffic. Use the default npm install and build scripts. Postinstall generates Prisma Client. Use a plan supporting the configured 120-second function duration. Check the deployed registration, email, private upload, extraction, sharing and revocation flows before demonstrating. Ensure provider logs do not capture request bodies or credentials.
+
+## Hackathon walkthrough
+
+1. Register Alex Example and add a child in My profiles. Switch back to Alex.
+2. Run `npm run demo`. Upload demo/prescription.pdf, opt into Gemini extraction, compare the draft with the original, correct any errors and confirm. Add a separate prescribed medication in Medications if you want to track its active status.
+3. Log a synthetic medicine actually taken with Self as its source. Compare the two record types.
+4. Upload demo/lab.pdf and verify the extracted CBC values, units and ranges.
+5. Search and filter Medical timeline. In AI assistant ask “Summarize my recent medical history and list the medicines I was prescribed versus the medicines I actually took.” Follow the source links.
+6. In Share history choose only specific entries and permissions. Keep the one-hour default. Scan on another device without signing in. Try an authorized summary and inspect the access log on the patient device.
+7. Revoke access and refresh the second device. Already downloaded material cannot be recalled.
+8. Sign in separately as administrator to show counts, suspension controls, key permissions, routing, prompt versions and usage without patient content.
+
+## Code map
+
+The patient experience lives in app/, administration in app/admin and temporary access in app/shared. POST actions under app/api/[action] check origin, session, rate limits and role before dispatch. lib/history.ts handles profile ownership and share scopes. lib/ai.ts routes Gemini traffic. lib/storage.ts handles private files. prisma/ contains the schema and migration. Structured fields in JSON are grouped by typed clinical event, with separate prescribed and taken entries. This is not a FHIR implementation.

@@ -1,0 +1,380 @@
+import { verify } from "@node-rs/argon2";
+import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { db, check, digest, token, Problem, throttle } from "./db";
+import { fields, kinds, scopes } from "./fields";
+import { generate } from "./ai";
+import { read, remove, upload } from "./storage";
+import type { Entry, Profile } from "@prisma/client";
+type Body = Record<string, unknown>;
+const uuid = z.string().uuid();
+const strings = z.array(z.string().max(80)).max(1000);
+function validate(kind: string, data: unknown) {
+  const obj = z.record(z.string(), z.string().max(12000)).parse(data);
+  const clean = Object.fromEntries(
+    fields[kind].map((k) => [k, obj[k]?.trim() ?? ""]),
+  );
+  check(
+    Object.values(clean).some(Boolean) && (kind !== "Profile" || clean.Name),
+    "Enter record details",
+    400,
+  );
+  return clean;
+}
+function fileResponse(e: Entry, bytes: Uint8Array) {
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "Content-Type": e.mime!,
+      "Content-Disposition":
+        'attachment; filename="document.' + e.mime!.split("/")[1] + '"',
+      "Cache-Control": "private, no-store",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
+    },
+  });
+}
+function publicEntry(e: Entry, i: number) {
+  return {
+    source: i + 1,
+    kind: e.kind,
+    date: e.date,
+    data: e.data,
+    status:
+      e.status === "verified"
+        ? "Patient verified"
+        : e.status === "manual"
+          ? "Patient reported"
+          : "Patient entered • extraction excluded",
+  };
+}
+async function ask(b: Body, data: unknown, records: Entry[]) {
+  const question = z.string().trim().min(1).max(1500).parse(b.question);
+  const terms = question
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((t) => t.length > 3);
+  const context = records
+    .map(publicEntry)
+    .map((e) => ({
+      ...e,
+      score: terms.filter((t) => JSON.stringify(e).toLowerCase().includes(t))
+        .length,
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 40);
+  const task = b.summary ? (b.specialty ? "Specialty" : "Summary") : "Question";
+  const response = await generate(task, {
+    today: new Date(),
+    question,
+    profile: data,
+    records: context,
+  });
+  const result = z
+    .object({ answer: z.string(), sources: z.array(z.number()) })
+    .parse(response);
+  return {
+    ...result,
+    question,
+    sources: result.sources.filter((i) => context.some((e) => e.source === i)),
+  };
+}
+export async function shared(action: string, b: Body) {
+  const hash = digest(z.string().length(43).parse(b.token));
+  await throttle(hash, 100);
+  const where = {
+    hash,
+    expires: { gt: new Date() },
+    revoked: false,
+    profile: { account: { suspended: false, admin: false } },
+  };
+  const s = await db.share.findFirst({ where, include: { profile: true } });
+  check(s, "This share is unavailable or expired", 410);
+  const has = (v: string) => s.scope.includes(v);
+  const data = Object.fromEntries(
+    Object.entries(s.profile.data as Record<string, string>).filter(([k]) =>
+      has(
+        k === "Allergies"
+          ? "Allergies"
+          : fields.Profile.indexOf(k) < 8
+            ? "Basic"
+            : "Health",
+      ),
+    ),
+  );
+  const records = await db.entry.findMany({
+    where: {
+      profileId: s.profileId,
+      version: { in: s.versions },
+      kind: { in: kinds },
+    },
+    orderBy: [{ date: "desc" }, { id: "asc" }],
+  });
+  if (action !== "heartbeat")
+    await db.access.create({ data: { shareId: s.id, action } });
+  if (action === "heartbeat") return { ok: true };
+  if (action === "shared")
+    return {
+      data,
+      expires: s.expires,
+      scope: s.scope,
+      records: records.map((e, i) => ({
+        ...publicEntry(e, i),
+        mime: has("Originals") ? e.mime : null,
+        ref: digest(hash + e.version),
+      })),
+    };
+  let result;
+  if (action === "sharedFile") {
+    const e = records.find((r) => digest(hash + r.version) === b.ref);
+    check(has("Originals") && e?.mime);
+    result = fileResponse(e, await read(e.id));
+  } else {
+    check(b.summary ? has("Summary") : has("Questions"));
+    await throttle("ai" + hash, 5);
+    if (b.summary)
+      b.question =
+        "Summarize history for " +
+        z
+          .enum([
+            "General physician",
+            "Cardiology",
+            "Dermatology",
+            "Medication",
+            "Laboratory",
+            "Full history",
+          ])
+          .parse(b.specialty);
+    result = await ask(b, data, records);
+  }
+  check(
+    await db.share.findFirst({
+      where: { ...where, expires: { gt: new Date() } },
+    }),
+  );
+  return result;
+}
+export async function patient(
+  action: string,
+  b: Body,
+  owner: string,
+  file?: File,
+) {
+  if (action === "home")
+    return {
+      profiles: await db.profile.findMany({
+        where: { owner },
+        orderBy: { id: "asc" },
+      }),
+    };
+  if (action === "export")
+    return {
+      profiles: await db.profile.findMany({
+        where: { owner },
+        include: { records: true },
+      }),
+    };
+  if (action === "profile" && !b.profileId)
+    return db.profile.create({
+      data: { owner, data: validate("Profile", b.data) },
+    });
+  const profileId = uuid.parse(b.profileId);
+  const profile = await db.profile.findFirst({
+    where: { id: profileId, owner },
+  });
+  check(profile);
+  const where = { id: profileId, owner };
+  if (action === "profile") {
+    const data = validate("Profile", b.data);
+    await db.share.updateMany({
+      where: { profileId },
+      data: { revoked: true },
+    });
+    return db.profile.update({ where, data: { data } });
+  }
+  const records = await db.entry.findMany({
+    where: { profileId },
+    orderBy: [{ date: "desc" }, { id: "asc" }],
+  });
+  if (action === "list")
+    return {
+      records,
+      shares: await db.share.findMany({
+        where: { profileId },
+        omit: { hash: true },
+        orderBy: { created: "desc" },
+        include: { accesses: { orderBy: { at: "desc" } } },
+      }),
+    };
+  if (action === "deleteProfile" || action === "deleteAccount") {
+    const account = await db.account.findUniqueOrThrow({
+      where: { id: owner },
+    });
+    check(
+      await verify(account.password, z.string().max(128).parse(b.password)),
+      "Incorrect password",
+    );
+    const all = action === "deleteAccount";
+    check(
+      all || (await db.profile.count({ where: { owner } })) > 1,
+      "Keep one profile",
+    );
+    const filter = all ? { profile: { owner } } : { profileId };
+    await db.share.updateMany({ where: filter, data: { revoked: true } });
+    for (const e of await db.entry.findMany({
+      where: { ...filter, mime: { not: null } },
+    }))
+      await remove(e.id);
+    if (all) await db.account.delete({ where: { id: owner } });
+    else await db.profile.delete({ where });
+    return { ok: true };
+  }
+  const clinical = records.filter((e) => kinds.includes(e.kind));
+  if (action === "ask") {
+    await throttle("ai" + owner, 8);
+    const {
+      Name,
+      Phone,
+      Address,
+      "Emergency contact": contact,
+      ...health
+    } = profile.data as Record<string, string>;
+    const result = await ask(b, health, clinical);
+    return db.entry.create({
+      data: {
+        profileId,
+        kind: "Chat",
+        date: new Date(),
+        data: {
+          ...result,
+          links: result.sources.map((i) => clinical[i - 1].id),
+        },
+      },
+    });
+  }
+  if (action === "share") {
+    const scope = strings.parse(b.scope),
+      ids = strings.parse(b.ids),
+      minutes = z.number().int().min(1).max(10080).default(60).parse(b.minutes);
+    const versions = clinical
+      .filter((e) => ids.includes(e.id))
+      .map((e) => e.version);
+    check(
+      scope.every((v) => scopes.includes(v)) &&
+        versions.length === ids.length &&
+        (versions.length || scope.some((v) => scopes.slice(0, 3).includes(v))),
+      "Choose information to share",
+      400,
+    );
+    const raw = token(),
+      expires = new Date(Date.now() + minutes * 60000);
+    await db.share.create({
+      data: { profileId, scope, versions, hash: digest(raw), expires },
+    });
+    return { url: process.env.APP_URL + "/shared#" + raw, expires };
+  }
+  if (action === "revoke") {
+    await db.share.update({
+      where: { id: uuid.parse(b.id), profileId },
+      data: { revoked: true },
+    });
+    return { ok: true };
+  }
+  if (action === "create") {
+    const kind = z.enum(kinds).parse(b.kind),
+      date = z.coerce.date().parse(b.date),
+      id = randomUUID();
+    const data =
+      file &&
+      Object.values(z.record(z.string(), z.string()).parse(b.data)).every(
+        (v) => !v.trim(),
+      )
+        ? { Notes: "Uploaded " + kind }
+        : validate(kind, b.data);
+    const mime = file ? await upload(id, file) : null;
+    try {
+      return await db.entry.create({
+        data: {
+          id,
+          kind,
+          profileId,
+          date,
+          data,
+          mime,
+          bytes: file?.size ?? 0,
+          status:
+            mime && ["Lab", "Prescription"].includes(kind)
+              ? "pending"
+              : "manual",
+        },
+      });
+    } catch (err) {
+      if (mime) await remove(id);
+      throw err;
+    }
+  }
+  const e = records.find((r) => r.id === b.id);
+  check(e);
+  const target = { id: e.id, profileId, version: e.version };
+  if (action === "delete") {
+    if (e.mime) await remove(e.id);
+    await db.entry.delete({ where: target });
+    return { ok: true };
+  }
+  check(kinds.includes(e.kind));
+  if (action === "file" && e.mime) return fileResponse(e, await read(e.id));
+  if (
+    action === "extract" &&
+    e.mime &&
+    ["Lab", "Prescription"].includes(e.kind)
+  ) {
+    await throttle("ai" + owner, 8);
+    const version = randomUUID();
+    await db.entry.update({
+      where: target,
+      data: {
+        version,
+        status: "processing",
+        verifiedAt: null,
+        verifiedBy: null,
+      },
+    });
+    try {
+      const result = await generate(
+        e.kind,
+        {},
+        {
+          mimeType: e.mime,
+          data: Buffer.from(await read(e.id)).toString("base64"),
+        },
+      );
+      return await db.entry.update({
+        where: { id: e.id, version },
+        data: { extraction: result, status: "unverified" },
+      });
+    } catch (err) {
+      await db.entry.updateMany({
+        where: { id: e.id, version },
+        data: { status: "failed" },
+      });
+      throw err;
+    }
+  }
+  if (action === "edit") {
+    const confirm =
+      b.confirm === true &&
+      !!e.extraction &&
+      ["unverified", "verified"].includes(e.status);
+    check(e.status !== "processing" && (!b.confirm || confirm));
+    return db.entry.update({
+      where: target,
+      data: {
+        data: validate(e.kind, b.data),
+        date: z.coerce.date().parse(b.date),
+        version: randomUUID(),
+        status: confirm ? "verified" : "manual",
+        verifiedAt: confirm ? new Date() : null,
+        verifiedBy: confirm ? owner : null,
+      },
+    });
+  }
+  throw new Problem();
+}

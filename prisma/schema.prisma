@@ -1,0 +1,137 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id        String    @id @default(uuid())
+  email     String    @unique
+  name      String
+  password  String
+  admin     Boolean   @default(false)
+  suspended Boolean   @default(false)
+  verified  Boolean   @default(false)
+  created   DateTime  @default(now())
+  login     DateTime?
+  profiles  Profile[]
+  sessions  Session[]
+}
+
+model Session {
+  hash    String   @id
+  owner   String
+  account Account  @relation(fields: [owner], references: [id], onDelete: Cascade)
+  purpose String
+  expires DateTime
+}
+
+model Profile {
+  id      String  @id @default(uuid())
+  owner   String
+  account Account @relation(fields: [owner], references: [id], onDelete: Cascade)
+  data    Json
+  records Entry[]
+  shares  Share[]
+
+  @@index([owner])
+}
+
+model Entry {
+  id         String    @id @default(uuid())
+  profileId  String
+  profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  kind       String
+  date       DateTime
+  data       Json
+  mime       String?
+  bytes      Int       @default(0)
+  status     String    @default("manual")
+  extraction Json?
+  verifiedBy String?
+  verifiedAt DateTime?
+  version    String    @default(uuid())
+
+  @@index([profileId, date])
+}
+
+model Share {
+  id        String   @id @default(uuid())
+  hash      String   @unique
+  profileId String
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  scope     String[]
+  versions  String[]
+  created   DateTime @default(now())
+  expires   DateTime
+  revoked   Boolean  @default(false)
+  accesses  Access[]
+}
+
+model Access {
+  id      String   @id @default(uuid())
+  shareId String
+  share   Share    @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  action  String
+  at      DateTime @default(now())
+}
+
+model ApiKey {
+  id        String    @id @default(uuid())
+  label     String
+  suffix    String
+  encrypted String
+  models    String[]
+  enabled   Boolean   @default(true)
+  cooldown  DateTime?
+  success   DateTime?
+  error     String?
+}
+
+model Preference {
+  scope   String    @id
+  key     String?
+  success DateTime?
+  failure DateTime?
+  updated DateTime  @updatedAt
+}
+
+model Usage {
+  id      String   @id @default(uuid())
+  key     String
+  model   String
+  task    String
+  latency Int
+  tokens  Int
+  retry   Int
+  outcome String
+  at      DateTime @default(now())
+}
+
+model Settings {
+  id   Int  @id
+  data Json
+}
+
+model Audit {
+  id     String   @id @default(uuid())
+  actor  String
+  action String
+  at     DateTime @default(now())
+}
+
+model Limit {
+  id      String   @id
+  count   Int
+  expires DateTime
+}
+
+model ConfigVersion {
+  id    String   @id @default(uuid())
+  actor String
+  data  Json
+  at    DateTime @default(now())
+}

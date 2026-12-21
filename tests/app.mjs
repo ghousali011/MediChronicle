@@ -1,0 +1,303 @@
+import "dotenv/config";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Client } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
+const origin = "http://127.0.0.1:3137";
+function session() {
+  let cookie = "";
+  return async (action, body = {}, status = 200, file) => {
+    const form = new FormData();
+    if (file) {
+      form.set("file", file);
+      form.set("body", JSON.stringify(body));
+    }
+    const r = await fetch(origin + "/api/" + action, {
+      method: "POST",
+      body: file ? form : JSON.stringify(body),
+      headers: { cookie, origin, "x-mc": "1" },
+    });
+    if (r.headers.has("set-cookie"))
+      cookie = r.headers.get("set-cookie").split(";")[0];
+    const result = r.headers.has("content-disposition")
+      ? await r.text()
+      : await r.json();
+    assert.equal(r.status, status, action + " " + (result.error || ""));
+    return result;
+  };
+}
+test("MediChronicle isolated PostgreSQL integration", async (t) => {
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  assert.ok(
+    ["127.0.0.1", "localhost"].includes(url.hostname) &&
+      url.pathname.endsWith("_test"),
+  );
+  const sql = new Client({ connectionString: url.href });
+  await sql.connect();
+  const schema = "test_" + randomBytes(8).toString("hex");
+  await sql.query("CREATE SCHEMA " + schema + "; SET search_path TO " + schema);
+  t.after(async () => {
+    await sql.query("DROP SCHEMA " + schema + " CASCADE");
+    await sql.end();
+  });
+  await sql.query(
+    readFileSync("prisma/migrations/001_init/migration.sql", "utf8"),
+  );
+  url.searchParams.set("options", "-c search_path=" + schema);
+  const env = {
+    ...process.env,
+    DB_SCHEMA: schema,
+    APP_URL: origin,
+    DATABASE_URL: url.href,
+    KEY_SECRET: randomBytes(32).toString("hex"),
+    SESSION_SECRET: randomBytes(32).toString("hex"),
+    RESEND_API_KEY: "",
+    R2_ACCOUNT_ID: "test",
+    R2_BUCKET: "test",
+    R2_ACCESS_KEY_ID: "test",
+    R2_SECRET_ACCESS_KEY: "test",
+  };
+  const server = spawn(
+    process.execPath,
+    [
+      "--require",
+      "./tests/providers.cjs",
+      "node_modules/next/dist/bin/next",
+      "start",
+      "-p",
+      "3137",
+      "-H",
+      "127.0.0.1",
+    ],
+    { env, stdio: "inherit" },
+  );
+  t.after(() => server.kill());
+  for (let i = 0; i < 60; i++) {
+    if (server.exitCode !== null) throw Error("Test server failed");
+    if (await fetch(origin).catch(() => false)) break;
+    await delay(200);
+  }
+  const a = session(),
+    b = session(),
+    admin = session(),
+    guest = session();
+  const user = () => ({
+    name: "Synthetic",
+    email: randomUUID() + "@example.com",
+    password: randomUUID(),
+  });
+  const first = user(),
+    second = user(),
+    staff = user();
+  await guest("home", {}, 401);
+  await a("register", first);
+  await b("register", second);
+  await admin("register", staff);
+  await sql.query('UPDATE "Account" SET admin=true WHERE email=$1', [
+    staff.email,
+  ]);
+  const profileId = (await a("home")).profiles[0].id;
+  const other = (await b("home")).profiles[0].id;
+  const family = (await a("profile", { data: { Name: "Child" } })).id;
+  const entry = {
+    profileId,
+    kind: "Visit",
+    date: new Date(),
+    data: { Doctor: "Visit" },
+  };
+  const visit = await a("create", entry);
+  const hidden = await a("create", {
+    ...entry,
+    data: { Doctor: "private-marker" },
+  });
+  await t.test(
+    "ownership, family isolation and administrator boundaries",
+    async () => {
+      await b("list", { profileId }, 403);
+      await b("delete", { profileId: other, id: visit.id }, 403);
+      await a("delete", { profileId: family, id: visit.id }, 403);
+      await a("overview", {}, 403);
+      for (const action of ["list", "file", "ask", "export"])
+        await admin(action, { profileId, id: visit.id }, 403);
+      assert.ok(
+        !JSON.stringify(await admin("overview")).includes("private-marker"),
+      );
+    },
+  );
+  const share = async (scope = [], ids = [visit.id]) => ({
+    token: (await a("share", { profileId, scope, ids })).url.split("#")[1],
+  });
+  const link = await share(["Questions"]);
+  await t.test("scoped and revocable anonymous access", async () => {
+    const r = await guest("shared", link);
+    assert.equal(r.records.length, 1);
+    assert.ok(!JSON.stringify(r).includes(visit.id));
+    assert.deepEqual(r.data, {});
+    await guest("sharedFile", { ...link, ref: r.records[0].ref }, 403);
+    await admin("shared", link, 403);
+    await share();
+    const { shares } = await a("list", { profileId });
+    await a("revoke", { profileId, id: shares[0].id });
+    assert.equal((await guest("shared", link)).records.length, 1);
+    const expired = await share();
+    await sql.query('UPDATE "Share" SET expires=now() WHERE id=$1', [
+      (await a("list", { profileId })).shares[0].id,
+    ]);
+    await guest("shared", expired, 410);
+  });
+  await t.test(
+    "global routing, preference, quota fallback, safety and limited context",
+    async () => {
+      for (const label of ["one", "two", "excluded"]) {
+        const key = randomUUID();
+        await admin("addKey", { key, label, models: ["gemini-2.5-flash"] });
+        const { keys } = await admin("overview");
+        assert.ok(!JSON.stringify(keys).includes(key));
+        const k = keys.find((x) => x.label === label);
+        await admin("updateKey", {
+          id: k.id,
+          enabled: true,
+          models: [label === "excluded" ? "gemini-other" : "gemini-2.5-flash"],
+        });
+      }
+      const ask = (question) => guest("sharedAsk", { ...link, question });
+      assert.equal((await ask("first question")).answer, "preferred");
+      assert.equal(
+        (await b("ask", { profileId: other, question: "next question" })).data
+          .answer,
+        "preferred",
+      );
+      assert.equal((await ask("quota question")).answer, "alternate");
+      await guest("sharedAsk", { ...link, question: "safety test" }, 422);
+      const { usage, keys } = await admin("overview");
+      assert.equal(usage.length, 5);
+      assert.ok(keys.some((k) => k.cooldown));
+      assert.ok(
+        usage.every(
+          (r) => r.key !== keys.find((k) => k.label === "excluded").id,
+        ),
+      );
+    },
+  );
+  await t.test(
+    "private upload, AI draft, patient verification and original bytes",
+    async () => {
+      const record = { ...entry, kind: "Lab", data: { Laboratory: "Manual" } };
+      const pdf = "%PDF-1.4 synthetic";
+      await a(
+        "create",
+        record,
+        400,
+        new File(["bad"], "bad.pdf", { type: "application/pdf" }),
+      );
+      await a(
+        "create",
+        record,
+        400,
+        new File([pdf + "x".repeat(4000000)], "big.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      const { id } = await a(
+        "create",
+        record,
+        200,
+        new File([pdf], "test.pdf", { type: "application/pdf" }),
+      );
+      const draft = await a("extract", { profileId, id });
+      assert.equal(draft.status, "unverified");
+      assert.equal(draft.verifiedAt, null);
+      const saved = await a("edit", {
+        ...record,
+        id,
+        confirm: true,
+        data: { Results: "Corrected" },
+      });
+      assert.equal(saved.status, "verified");
+      assert.equal(saved.extraction.OCR, "Synthetic Sample");
+      assert.equal(await a("file", { profileId, id }), pdf);
+      const allowed = await share(["Originals"], [id]);
+      const ref = (await guest("shared", allowed)).records[0].ref;
+      assert.equal(await guest("sharedFile", { ...allowed, ref }), pdf);
+      await a("revoke", {
+        profileId,
+        id: (await a("list", { profileId })).shares[0].id,
+      });
+      await guest("sharedFile", { ...allowed, ref }, 410);
+      await guest("shared", allowed, 410);
+    },
+  );
+
+  await t.test(
+    "concurrent questions preserve one global routing preference",
+    async () => {
+      const replies = await Promise.all(
+        [1, 2, 3].map((n) =>
+          b("ask", { profileId: other, question: "Concurrent " + n }),
+        ),
+      );
+      assert.ok(replies.every((r) => r.data.answer === "alternate"));
+      const routes = (await admin("overview")).routes.filter((r) =>
+        r.scope.startsWith("Question/"),
+      );
+      assert.equal(routes.length, 1);
+      assert.ok(routes[0].key);
+    },
+  );
+  await t.test(
+    "record changes remove access and account deletion invalidates sessions",
+    async () => {
+      const person = user(),
+        c = session();
+      await c("register", person);
+      const pid = (await c("home")).profiles[0].id;
+      const item = await c("create", { ...entry, profileId: pid });
+      const { url } = await c("share", {
+        profileId: pid,
+        scope: [],
+        ids: [item.id],
+      });
+      const token = url.split("#")[1];
+      assert.equal((await guest("shared", { token })).records.length, 1);
+      await c("edit", {
+        ...entry,
+        id: item.id,
+        profileId: pid,
+        data: { Doctor: "Changed" },
+      });
+      assert.equal((await guest("shared", { token })).records.length, 0);
+      await c(
+        "deleteAccount",
+        { profileId: pid, password: "wrong-password" },
+        403,
+      );
+      await c("deleteAccount", { profileId: pid, password: person.password });
+      await guest("shared", { token }, 410);
+      await c("home", {}, 401);
+    },
+  );
+  await t.test(
+    "invalid key is disabled and session suspension is enforced",
+    async () => {
+      await guest("sharedAsk", { ...link, question: "bad key" }, 503);
+      assert.ok(
+        (await admin("overview")).keys.some(
+          (k) => !k.enabled && k.error === "invalid",
+        ),
+      );
+      await a("logout");
+      await a("home", {}, 401);
+      await a("login", first);
+      const id = (await admin("overview")).accounts.find(
+        (a) => a.email === first.email,
+      ).id;
+      await admin("suspend", { id, suspended: true });
+      await a("home", {}, 401);
+      await a("login", first, 401);
+      await guest("shared", link, 410);
+    },
+  );
+});
