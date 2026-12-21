@@ -40,11 +40,15 @@ STORAGE_PROVIDER=local
 LOCAL_UPLOAD_DIR=./uploads
 ```
 
-Attach a JPEG, PNG, WebP or PDF to a record. Leave Gemini extraction unchecked for offline storage testing. The server creates uploads/prescriptions, uploads/lab-reports and uploads/documents as needed. Files use random record IDs. PostgreSQL still holds metadata, ownership and sharing permissions. Download originals from the timeline. Deleting a record removes its file.
+Attach a JPEG, PNG, WebP or PDF to a record. Selecting a prescription or lab file immediately sends it to Gemini. For offline storage testing, attach a file to a visit or document instead. The server creates uploads/prescriptions, uploads/lab-reports and uploads/documents as needed. Files use random record IDs. PostgreSQL still holds metadata, ownership and sharing permissions. Download originals from the timeline. Deleting a record removes its file.
 
 The uploads folder is ignored by Git. Keep it private and use synthetic data. Local files are ordinary files on disk, so use OS access controls and disk encryption. You can choose a private directory outside the checkout instead. Back up the database and files together.
 
 For Vercel set STORAGE_PROVIDER=r2 and configure R2. An unset provider retains the existing R2 behavior. Switching providers or directories does not migrate files. Use separate databases for local and deployed environments.
+
+## Prescription and lab review
+
+Selecting a file sends it to the authenticated server and Gemini for extraction. Closing the editor discards the preview. The app sends the original file again on Add, checks the extraction against the file and profile, and saves the private original, extracted text and reviewed details. Only saved records appear in the timeline and history assistant or can be selected for sharing. If the date is unreadable, check the highlighted upload-time fallback. If extraction fails, retry or enter the details manually.
 
 ## Provision services
 
@@ -78,9 +82,9 @@ Import the GitHub repository as a Next.js project with Node.js 24. Configure the
 ## Hackathon walkthrough
 
 1. Register Alex Example and add a child in My profiles. Switch back to Alex.
-2. Run `npm run demo`. Upload demo/prescription.pdf, opt into Gemini extraction, compare the draft with the original, correct any errors and confirm. Add a separate prescribed medication in Medications if you want to track its active status.
+2. Run `npm run demo`. Select demo/prescription.pdf. Extraction starts automatically. Compare the editable draft with the original, correct errors and click **Add**. Add a separate prescribed medication in Medications if you want to track its active status.
 3. Log a synthetic medicine actually taken with Self as its source. Compare the two record types.
-4. Upload demo/lab.pdf and verify the extracted CBC values, units and ranges.
+4. Select demo/lab.pdf, check the extracted CBC values, units and ranges and click **Add**.
 5. Search and filter Medical timeline. In AI assistant ask “Summarize my recent medical history and list the medicines I was prescribed versus the medicines I actually took.” Follow the source links.
 6. In Share history choose only specific entries and permissions. Keep the one-hour default. Scan on another device without signing in. Try an authorized summary and inspect the access log on the patient device.
 7. Revoke access and refresh the second device. Already downloaded material cannot be recalled.

@@ -349,7 +349,13 @@ export default function Page() {
                 onClick={() => add(types[tab] || "Visit")}
               >
                 <Plus size={18} />
-                {tab === 6 ? "Log actual use" : "Add record"}
+                {tab === 6
+                  ? "Log actual use"
+                  : tab === 4
+                    ? "Upload prescription"
+                    : tab === 5
+                      ? "Upload lab report"
+                      : "Add record"}
               </button>
               {tab === 6 && (
                 <button onClick={() => add("Prescribed")}>

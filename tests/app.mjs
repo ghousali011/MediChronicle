@@ -344,6 +344,53 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "file-only previews are private and corrections persist only on Add",
+    async () => {
+      for (const kind of ["Prescription", "Lab"]) {
+        const doc = { profileId, kind };
+        const pdf = "%PDF-1.4 " + kind;
+        const file = new File([pdf], "sample.pdf", { type: "application/pdf" });
+        const before = await a("list", { profileId });
+        await b("previewDocument", doc, 403, file);
+        const draft = await a("previewDocument", doc, 200, file);
+        assert.deepEqual(
+          (await a("list", { profileId })).records,
+          before.records,
+        );
+        const field = kind === "Lab" ? "Results" : "Medicines";
+        assert.ok(draft.extraction[field]);
+        const body = {
+          ...doc,
+          ...draft,
+          date: "2026-02-05T12:00:00Z",
+          data: { [field]: "Corrected" },
+        };
+        await a("addDocument", { ...body, profileId: family }, 409, file);
+        await a(
+          "addDocument",
+          body,
+          409,
+          new File([pdf + "!"], "other.pdf", { type: file.type }),
+        );
+        await a(
+          "addDocument",
+          { ...body, extraction: { OCR: "Changed" } },
+          409,
+          file,
+        );
+        const saved = await a("addDocument", body, 200, file);
+        const row = (await a("list", { profileId })).records.find(
+          (r) => r.id === saved.id,
+        );
+        assert.equal(row.status, "verified");
+        assert.equal(row.data[field], "Corrected");
+        assert.deepEqual(row.extraction, draft.extraction);
+        assert.equal(await a("file", { profileId, id: saved.id }), pdf);
+        await a("delete", { profileId, id: saved.id });
+      }
+    },
+  );
+  await t.test(
     "private upload, AI draft, patient verification and original bytes",
     async () => {
       const record = { ...entry, kind: "Lab", data: { Laboratory: "Manual" } };

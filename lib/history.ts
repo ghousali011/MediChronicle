@@ -1,11 +1,11 @@
 import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { db, check, digest, token, Problem, throttle } from "./db";
 import { fields, kinds, scopes } from "./fields";
 import { generate } from "./ai";
-import { read, remove, upload } from "./storage";
+import { read, remove, upload, validateUpload } from "./storage";
 import type { Entry, Profile } from "@prisma/client";
 type Body = Record<string, unknown>;
 const uuid = z.string().uuid();
@@ -182,6 +182,57 @@ export async function patient(
     where: { id: profileId, owner },
   });
   check(profile);
+  // Drafts stay in the browser. Bind the untouched extraction to the source
+  // bytes and profile so an edited form cannot change the AI provenance.
+  if (action === "previewDocument" || action === "addDocument") {
+    check(file, "Choose an image or PDF", 400);
+    const kind = z.enum(["Prescription", "Lab"]).parse(b.kind);
+    const { b: bytes, mime } = await validateUpload(file);
+    const fingerprint = createHash("sha256").update(bytes).digest("hex");
+    const seal = (extraction: unknown) =>
+      digest(
+        JSON.stringify(["document", profileId, kind, fingerprint, extraction]),
+      );
+    if (action === "previewDocument") {
+      await throttle("ai" + owner, 8);
+      const extraction = await generate(
+        kind,
+        {},
+        { mimeType: mime, data: bytes.toString("base64") },
+      );
+      return { extraction, proof: seal(extraction) };
+    }
+    const extraction = z.record(z.string(), z.string()).parse(b.extraction);
+    check(
+      b.proof === seal(extraction),
+      "This preview no longer matches the file. Please extract it again.",
+      409,
+    );
+    const data = validate(kind, b.data);
+    const date = z.coerce.date().parse(b.date);
+    const id = randomUUID();
+    await upload(id, kind, file);
+    try {
+      return await db.entry.create({
+        data: {
+          id,
+          profileId,
+          kind,
+          mime,
+          bytes: file.size,
+          date,
+          data,
+          extraction,
+          status: "verified",
+          verifiedAt: new Date(),
+          verifiedBy: owner,
+        },
+      });
+    } catch (err) {
+      await remove({ id, kind, mime });
+      throw err;
+    }
+  }
   const where = { id: profileId, owner };
   if (action === "profile") {
     const data = validate("Profile", b.data);

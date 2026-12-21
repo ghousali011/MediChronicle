@@ -33,7 +33,15 @@ global.fetch = async (url, options) => {
     Uncertainty: "Date",
   };
   const value = body.includes("inlineData")
-    ? lab
+    ? body.includes("Doctor, Patient")
+      ? {
+          Doctor: "Synthetic Doctor",
+          Patient: "Ali",
+          Medicines: "DemoTab",
+          Date: "2026-02-05",
+          OCR: "Ali DemoTab",
+        }
+      : lab
     : { answer: key === preferred ? "preferred" : "alternate", sources: [1] };
   return Response.json({
     candidates: [

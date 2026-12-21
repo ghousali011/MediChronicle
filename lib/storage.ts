@@ -99,7 +99,7 @@ const object = (id: string) => ({
   Bucket: process.env.R2_BUCKET,
   Key: "records/" + id,
 });
-export async function upload(id: string, kind: string, file: File) {
+export async function validateUpload(file: File) {
   const cfg = await settings();
   check(
     file.size > 0 && file.size <= cfg.limit * 1000000,
@@ -123,6 +123,10 @@ export async function upload(id: string, kind: string, file: File) {
     "Unsupported file or signature",
     400,
   );
+  return { b, mime };
+}
+export async function upload(id: string, kind: string, file: File) {
+  const { b, mime } = await validateUpload(file);
   if (local()) {
     await writeFile(await localPath({ id, kind, mime }, true), b, {
       flag: "wx",

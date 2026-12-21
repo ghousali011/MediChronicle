@@ -1,12 +1,14 @@
-import { Data, date, Modal, api, useTask } from "./ui";
+import { Data, Modal, api, useTask } from "./ui";
 import { fields, kinds, formats } from "../lib/fields";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 const choices: Data = {
   Status: ["Active", "Completed", "Stopped", "Unknown"],
   Source: ["Self", "Pharmacist", "Family", "Doctor", "Other"],
 };
 function local(v: string) {
-  const d = new Date(v || Date.now());
+  if (!v) return "";
+  if (/^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(Date.parse(v))) return v + "T00:00";
+  const d = new Date(v);
   return isNaN(+d)
     ? ""
     : new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -22,12 +24,24 @@ export default function Editor({
   done: (id?: string) => Promise<void>;
   profileId: string;
 }) {
-  const [kind, choose] = useState(item.kind),
-    [entry, update] = useState(item);
+  const [kind, choose] = useState<string>(item.kind);
+  const entry = item;
+  const [manual, setManual] = useState(false);
   const profile = kind === "Profile",
     review = entry.status === "unverified",
     data = review ? entry.extraction : entry.data || {};
   const { run, notice, busy } = useTask();
+  if (!entry.id && !manual && ["Lab", "Prescription"].includes(kind)) {
+    return (
+      <DocumentUpload
+        kind={kind}
+        profileId={profileId}
+        close={close}
+        done={done}
+        manual={() => setManual(true)}
+      />
+    );
+  }
   return (
     <Modal
       close={() => {
@@ -61,10 +75,7 @@ export default function Editor({
               },
               file?.size ? file : undefined,
             );
-            if (result.status === "pending" && f.has("extract")) {
-              update(result);
-              update(await api("extract", { profileId, id: result.id }));
-            } else await done(profile ? result.id : undefined);
+            await done(profile ? result.id : undefined);
           });
         }}
       >
@@ -96,7 +107,13 @@ export default function Editor({
             {!entry.id && (
               <label>
                 Record type
-                <select value={kind} onChange={(e) => choose(e.target.value)}>
+                <select
+                  value={kind}
+                  onChange={(e) => {
+                    setManual(false);
+                    choose(e.target.value);
+                  }}
+                >
                   {kinds.map((k) => (
                     <option key={k}>{k}</option>
                   ))}
@@ -109,71 +126,21 @@ export default function Editor({
                 required
                 type="datetime-local"
                 name="date"
-                defaultValue={local(data.Date) || local(entry.date)}
+                defaultValue={
+                  local(data.Date) ||
+                  local(entry.date) ||
+                  local(new Date().toISOString())
+                }
               />
             </label>
           </div>
         )}
-        <div className="grid2">
-          {fields[kind].map((k) => (
-            <label key={k}>
-              {k}
-              {choices[k] ? (
-                <select name={k} defaultValue={data[k] || ""}>
-                  <option value="">Choose…</option>
-                  {choices[k].map((v: string) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              ) : [
-                  "Notes",
-                  "Results",
-                  "Medicines",
-                  "Instructions",
-                  "Advice",
-                  "Symptoms",
-                  "Family history",
-                ].includes(k) ? (
-                <textarea
-                  name={k}
-                  defaultValue={data[k]}
-                  placeholder={
-                    k === "Results"
-                      ? "Test, value, unit, reference range, lab flag"
-                      : k === "Medicines"
-                        ? "One medicine per line, include dose and frequency"
-                        : ""
-                  }
-                />
-              ) : (
-                <input
-                  required={k === "Name" || k === "Medicine"}
-                  type={
-                    ["Birth date", "Follow-up"].includes(k) &&
-                    (!data[k] || /^\d{4}-\d\d-\d\d$/.test(data[k]))
-                      ? "date"
-                      : "text"
-                  }
-                  name={k}
-                  defaultValue={data[k]}
-                />
-              )}
-            </label>
-          ))}
-        </div>
-        {!profile && !entry.id && (
-          <>
-            <label>
-              Attach original • up to 4 MB
-              <input type="file" name="file" accept={formats.join(",")} />
-            </label>
-            {["Lab", "Prescription"].includes(kind) && (
-              <label className="row">
-                <input name="extract" type="checkbox" />
-                Send attached file to Gemini for extraction and review
-              </label>
-            )}
-          </>
+        <RecordFields kind={kind} data={data} />
+        {!profile && !entry.id && !manual && (
+          <label>
+            Attach original • up to 4 MB
+            <input type="file" name="file" accept={formats.join(",")} />
+          </label>
         )}
         {(review || entry.status === "verified") && (
           <label className="row">
@@ -188,6 +155,215 @@ export default function Editor({
           {review ? "Confirm and save" : "Save " + kind.toLowerCase()}
         </button>
       </form>
+    </Modal>
+  );
+}
+
+function RecordFields({ kind, data }: { kind: string; data: Data }) {
+  return (
+    <div className="grid2">
+      {fields[kind].map((k) => (
+        <label key={k}>
+          {k}
+          {choices[k] ? (
+            <select name={k} defaultValue={data[k] || ""}>
+              <option value="">Choose…</option>
+              {choices[k].map((v: string) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          ) : [
+              "Notes",
+              "Results",
+              "Medicines",
+              "Instructions",
+              "Advice",
+              "Symptoms",
+              "Family history",
+            ].includes(k) ? (
+            <textarea
+              name={k}
+              defaultValue={data[k]}
+              placeholder={
+                k === "Results"
+                  ? "Test, value, unit, reference range, lab flag"
+                  : k === "Medicines"
+                    ? "One medicine per line, include dose and frequency"
+                    : ""
+              }
+            />
+          ) : (
+            <input
+              required={k === "Name" || k === "Medicine"}
+              type={
+                ["Birth date", "Follow-up"].includes(k) &&
+                (!data[k] || /^\d{4}-\d\d-\d\d$/.test(data[k]))
+                  ? "date"
+                  : "text"
+              }
+              name={k}
+              defaultValue={data[k]}
+            />
+          )}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function DocumentUpload({
+  kind,
+  profileId,
+  close,
+  done,
+  manual,
+}: {
+  kind: string;
+  profileId: string;
+  close: () => void;
+  done: () => Promise<void>;
+  manual: () => void;
+}) {
+  const [file, select] = useState<File>();
+  const [draft, show] = useState<Data>();
+  const [image, preview] = useState("");
+  const { busy, notice, run } = useTask();
+  const title = kind === "Lab" ? "lab report" : "prescription";
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    preview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  function extract(next: File) {
+    select(next);
+    show(undefined);
+    run(async () => {
+      const result = await api("previewDocument", { profileId, kind }, next);
+      show(result);
+    });
+  }
+  const data = draft?.extraction;
+  const date = local(data?.Date);
+  return (
+    <Modal
+      close={() => {
+        if (!busy || !draft) close();
+      }}
+    >
+      <h2>Upload {title}</h2>
+      <div className="stack mt-5">
+        <p>
+          Selecting a file sends it to Gemini for extraction. Review the details
+          below before adding it to your history.
+        </p>
+        <label className="panel bg-teal-50">
+          Choose a photo or PDF
+          <input
+            type="file"
+            disabled={busy}
+            accept={formats.join(",")}
+            onChange={(e) => {
+              const next = e.target.files?.[0];
+              if (next) extract(next);
+            }}
+          />
+          <small>JPEG, PNG, WebP or PDF • up to 4 MB</small>
+        </label>
+        {file &&
+          image &&
+          (file.type.startsWith("image/") ? (
+            <a href={image} target="_blank" rel="noreferrer">
+              <img
+                className="max-h-64 mx-auto rounded-lg"
+                src={image}
+                alt={"Original " + title}
+              />
+              <small>Open full image</small>
+            </a>
+          ) : (
+            <a href={image} target="_blank" rel="noreferrer">
+              View original PDF
+            </a>
+          ))}
+        {busy ? (
+          <div className="notice" role="status">
+            {draft ? "Saving your record…" : "Extracting details with Gemini…"}
+          </div>
+        ) : (
+          notice
+        )}
+        {!draft && !busy && (
+          <div className="row">
+            {file && (
+              <button onClick={() => extract(file)}>Retry extraction</button>
+            )}
+            <button onClick={manual}>Enter manually instead</button>
+          </div>
+        )}
+        {draft && file && (
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              run(async () => {
+                await api(
+                  "addDocument",
+                  {
+                    profileId,
+                    kind,
+                    ...draft,
+                    date: new Date(String(form.get("date"))).toISOString(),
+                    data: Object.fromEntries(
+                      fields[kind].map((key) => [key, form.get(key) ?? ""]),
+                    ),
+                  },
+                  file,
+                );
+                await done();
+              });
+            }}
+          >
+            <h3>Review extracted details</h3>
+            <div className="panel bg-amber-50">
+              <strong>AI draft • Check against the original</strong>
+              <p>
+                {data.Uncertainty ||
+                  "Check for missing or misread information."}
+              </p>
+              <details>
+                <summary>Original transcription</summary>
+                <p>{data.OCR}</p>
+              </details>
+            </div>
+            <label>
+              Document date and time
+              <input
+                type="datetime-local"
+                name="date"
+                required
+                defaultValue={date || local(new Date().toISOString())}
+              />
+              {!date && (
+                <small>
+                  Document date unclear. The upload time is shown as a fallback.
+                </small>
+              )}
+            </label>
+            <RecordFields kind={kind} data={data} />
+            <p>By clicking Add, you confirm that you reviewed these details.</p>
+            <div className="row">
+              <button disabled={busy} type="button" onClick={close}>
+                Cancel
+              </button>
+              <button disabled={busy} className="primary" type="submit">
+                Add
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </Modal>
   );
 }

@@ -65,7 +65,7 @@ export async function generate(
   const instruction = file
     ? "Transcribe only visible facts. Return JSON with string or null fields " +
       [...fields[task], "Date", "OCR", "Uncertainty"].join(", ") +
-      ". Preserve verbatim OCR. Use ISO date. Null if unclear. Flag uncertain fields. Never guess names or doses. Medicines as lines with brand, generic, strength, dose, frequency, duration and route. Results as lines with test, value, unit, range and only explicitly printed flags."
+      ". Preserve verbatim OCR. Use YYYY-MM-DD for the document Date and Follow-up when known. Include any other visible clinical details in Notes. Null if unclear. Flag uncertain fields. Never guess names or doses. Medicines as lines with brand, generic, strength, dose, frequency, duration and route. Results as lines with test, value, unit, range and only explicitly printed flags."
     : "Answer only from provided history. Say when unavailable. Distinguish prescribed from taken, reported from documented and verified. Cite [source] numbers and dates. For summaries group findings, allergies, medicines and gaps. Return JSON {answer:string,sources:number[]}.";
   for (let retry = 0; keys.length && retry < 6; retry++) {
     const preferred = keys.findIndex((k) => k.id === pref?.key);
@@ -139,7 +139,7 @@ export async function generate(
                 z
                   .string()
                   .max(50000)
-                  .nullable()
+                  .nullish()
                   .transform((v) => v ?? ""),
               ]),
             );
