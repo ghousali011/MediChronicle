@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
+  Menu,
   Users,
   History,
   Stethoscope,
@@ -29,6 +30,7 @@ import {
   useTask,
 } from "./ui";
 import { kinds } from "../lib/fields";
+import Assistant from "./assistant";
 import Auth from "./auth";
 import Editor from "./editor";
 import Sharing from "./share";
@@ -58,6 +60,7 @@ const icons = [
 ];
 const types = ["", "", "", "Visit", "Prescription", "Lab", "Taken"];
 export default function Page() {
+  const [drawer, toggle] = useState(false);
   const [deletion, deleting] = useState("");
   const [user, login] = useState<Data | null>(),
     [profiles, save] = useState<Data[]>([]),
@@ -107,6 +110,7 @@ export default function Page() {
   );
   const chats: Data[] = content.records.filter((e: Data) => e.kind === "Chat");
   function go(i: number, id = "") {
+    toggle(false);
     change(i);
     search("");
     filterBy("");
@@ -116,7 +120,11 @@ export default function Page() {
   }
   const subset = (k: string) =>
     records.filter(
-      (e) => e.kind === k || (k === "Taken" && e.kind === "Prescribed"),
+      (e) =>
+        e.kind === k ||
+        (k === "Taken" &&
+          (e.kind === "Prescribed" ||
+            (e.kind === "Prescription" && e.data.Medicines))),
     );
   const list = (types[tab] ? subset(types[tab]) : records).filter(
     (e) =>
@@ -138,30 +146,67 @@ export default function Page() {
   const reminders = records.filter(
     (e) => e.data["Follow-up"] >= new Date().toISOString().slice(0, 10),
   );
+  const navigation = (
+    <nav>
+      {tabs.map((t, i) => {
+        const Icon = icons[i];
+        return (
+          <button
+            key={t}
+            className={tab === i ? "selected" : ""}
+            onClick={() => go(i)}
+          >
+            <Icon size={19} />
+            {t}
+          </button>
+        );
+      })}
+    </nav>
+  );
   return (
-    <div className="shell">
+    <div className="shell patientShell">
       <aside>
         <Logo />
-        <nav>
-          {tabs.map((t, i) => {
-            const Icon = icons[i];
-            return (
-              <button
-                key={t}
-                className={tab === i ? "selected" : ""}
-                onClick={() => go(i)}
-              >
-                <Icon size={19} />
-                {t}
-              </button>
-            );
-          })}
-        </nav>
+        {navigation}
       </aside>
+      {drawer && (
+        <Modal close={() => toggle(false)}>
+          <Logo />
+          {navigation}
+        </Modal>
+      )}
+      <div
+        className="mobileBar"
+        role="navigation"
+        aria-label="Quick navigation"
+      >
+        {[0, 4, 5, 7, 8].map((i, j) => {
+          const Icon = icons[i];
+          return (
+            <button
+              key={i}
+              className={tab === i ? "selected" : ""}
+              onClick={() => go(i)}
+            >
+              <Icon size={19} />
+              {["Home", "Rx", "Labs", "AI chat", "Share"][j]}
+            </button>
+          );
+        })}
+      </div>
+
       <main className="stack">
         <header className="spread">
           <div>
-            <span className="eyebrow">Patient workspace</span>
+            <button
+              className="patientMenu"
+              aria-label="Open menu"
+              onClick={() => toggle(true)}
+            >
+              <Menu size={22} />
+              Menu
+            </button>
+            <span className="eyebrow patientLabel">Patient workspace</span>
             <h2>{tabs[tab]}</h2>
           </div>
           <div className="row">
@@ -220,7 +265,7 @@ export default function Page() {
               <span className="eyebrow">Health overview</span>
               <h1>Welcome, {user.name.split(" ")[0]}</h1>
               <p>Viewing the health history of {profile.data.Name}</p>
-              <div className="row">
+              <div className="row dashboardActions">
                 <button onClick={() => add("Visit")}>
                   <Plus size={18} />
                   Add medical visit
@@ -350,7 +395,7 @@ export default function Page() {
               >
                 <Plus size={18} />
                 {tab === 6
-                  ? "Log actual use"
+                  ? "Log medicines taken"
                   : tab === 4
                     ? "Upload prescription"
                     : tab === 5
@@ -364,6 +409,13 @@ export default function Page() {
               )}
               {focus && <button onClick={() => show("")}>Show all</button>}
             </div>
+            {tab === 6 && (
+              <p>
+                Prescriptions appear automatically. Assumed use is unconfirmed.
+                Edit the prescription to correct it, or log medicines taken
+                without a prescription.
+              </p>
+            )}
             <div className="grid2">
               <input
                 type="search"
@@ -431,67 +483,13 @@ export default function Page() {
           </>
         )}
         {tab === 7 && (
-          <>
-            <form
-              className="panel stack"
-              onSubmit={(ev) => {
-                ev.preventDefault();
-                const form = ev.currentTarget;
-                const question = new FormData(form).get("question");
-                const summary =
-                  (ev.nativeEvent as SubmitEvent).submitter?.id === "summary";
-                run(async () => {
-                  await api("ask", {
-                    profileId,
-                    question: summary
-                      ? "Summarize my medical history"
-                      : question,
-                    summary,
-                  });
-                  form.reset();
-                  await refresh();
-                });
-              }}
-            >
-              <Sparkles className="icon" />
-              <h2>Ask about {profile.data.Name}’s history</h2>
-              <p>
-                Gemini, or Groq if Gemini fails, uses health profile details.
-                Questions and summaries use all clinical records for this
-                profile. Large histories may require multiple AI requests. Check
-                answers against your originals. This is not medical advice.
-              </p>
-              <textarea
-                name="question"
-                placeholder="Which medicines did I actually take last month?"
-              />
-              <div className="row">
-                <button disabled={busy} className="primary">
-                  Ask AI
-                </button>
-                <button id="summary" disabled={busy}>
-                  Generate summary
-                </button>
-              </div>
-            </form>
-            {chats.map((e) => (
-              <div key={e.id} className="panel stack">
-                <strong>{e.data.question}</strong>
-                {e.data.recordCount != null && (
-                  <small>Overview across {e.data.recordCount} records</small>
-                )}
-                <p>{e.data.answer}</p>
-                <div className="row">
-                  {e.data.links.map((id: string, i: number) => (
-                    <button key={i} onClick={() => go(2, id)}>
-                      Source {e.data.sources[i]}
-                    </button>
-                  ))}
-                  <button onClick={() => erase(e)}>Delete conversation</button>
-                </div>
-              </div>
-            ))}
-          </>
+          <Assistant
+            key={profileId}
+            chats={chats}
+            profileId={profileId}
+            reload={refresh}
+            source={(id) => go(2, id)}
+          />
         )}
         {tab === 8 && (
           <Sharing

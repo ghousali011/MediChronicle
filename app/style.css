@@ -376,3 +376,33 @@ dialog::backdrop {
 .gemini .key-label{border:0;padding-left:0;color:var(--teal)}
 .gemini .key-label[aria-expanded=true] svg{transform:rotate(90deg)}
 .gemini .panel{min-width:0}
+
+.patientShell .dashboardActions button {
+  background: #fff;
+  color: #102e43;
+  border: 2px solid white;
+  opacity: 1;
+}
+.patientShell .dashboardActions button:hover {background:#d9fff4}
+.patientShell .hero .trace {pointer-events:none}
+.patientShell .dashboardActions {z-index:1}
+.patientMenu,.mobileBar {display:none}
+.assistantGrid {display:grid;grid-template-columns:minmax(210px,28%) minmax(0,1fr);gap:16px;align-items:start}
+.threadList,.patientLog {max-height:52dvh;overflow:auto}
+.threadList button {display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;margin-bottom:6px}
+.threadList span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.patientLog strong {justify-self:end;background:#def5ef;border-radius:12px;padding:12px}
+.patientShell main {min-width:0}
+@media(max-width:850px){
+.patientShell>aside,.patientLabel {display:none}
+.patientShell main {padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.patientShell header>div:first-child {display:flex;gap:10px;align-items:center}
+.patientMenu {display:flex;padding:8px}
+.patientShell dialog:has(nav) {margin:0;width:min(85vw,320px);height:100dvh;max-height:100dvh;border-radius:0 20px 20px 0;padding:18px}
+.patientShell dialog nav {display:grid}
+.mobileBar {position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(5,1fr);background:white;border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:10}
+.mobileBar button {flex-direction:column;padding:8px 0;gap:3px;border:none;font-size:12px}
+.assistantGrid {grid-template-columns:minmax(0,1fr)}
+.threadList {max-height:132px}
+.dashboardActions button {width:100%}
+}

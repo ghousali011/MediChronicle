@@ -24,6 +24,7 @@ export default function Editor({
   done: (id?: string) => Promise<void>;
   profileId: string;
 }) {
+  const [rows, update] = useState([0]);
   const [kind, choose] = useState<string>(item.kind);
   const entry = item;
   const [manual, setManual] = useState(false);
@@ -58,6 +59,19 @@ export default function Editor({
           ev.preventDefault();
           const f = new FormData(ev.currentTarget);
           run(async () => {
+            if (kind === "Taken" && !entry.id && rows.length > 1) {
+              await api("logMedicines", {
+                profileId,
+                date: new Date(String(f.get("date"))).toISOString(),
+                items: rows.map((_, i) =>
+                  Object.fromEntries(
+                    fields.Taken.map((k) => [k, f.getAll(k)[i]]),
+                  ),
+                ),
+              });
+              await done();
+              return;
+            }
             const file = f.get("file") as File | null;
             const result = await api(
               profile ? "profile" : entry.id ? "edit" : "create",
@@ -69,7 +83,10 @@ export default function Editor({
                   ? undefined
                   : new Date(String(f.get("date"))).toISOString(),
                 data: Object.fromEntries(
-                  fields[kind].map((k) => [k, f.get(k) ?? ""]),
+                  [...fields[kind], "Medicine use"].map((k) => [
+                    k,
+                    f.get(k) ?? "",
+                  ]),
                 ),
                 confirm: f.has("confirm"),
               },
@@ -135,13 +152,48 @@ export default function Editor({
             </label>
           </div>
         )}
-        <RecordFields kind={kind} data={data} />
-        {!profile && !entry.id && !manual && (
-          <label>
-            Attach original • up to 4 MB
-            <input type="file" name="file" accept={formats.join(",")} />
-          </label>
+        {kind === "Taken" && !entry.id ? (
+          <>
+            <p>
+              Log medicines you took together, including those taken without a
+              prescription. Each is saved separately for the same date.
+            </p>
+            {rows.map((id, i) => (
+              <section key={id} className="panel stack">
+                <div className="spread">
+                  <h3>Medicine {i + 1}</h3>
+                  {rows.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => update(rows.filter((r) => r !== id))}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <RecordFields kind={kind} data={{}} />
+              </section>
+            ))}
+            <button
+              type="button"
+              disabled={rows.length >= 50}
+              onClick={() => update([...rows, Math.max(...rows) + 1])}
+            >
+              + Add another medicine
+            </button>
+          </>
+        ) : (
+          <RecordFields kind={kind} data={data} />
         )}
+        {!profile &&
+          !entry.id &&
+          !manual &&
+          (kind !== "Taken" || rows.length === 1) && (
+            <label>
+              Attach original • up to 4 MB
+              <input type="file" name="file" accept={formats.join(",")} />
+            </label>
+          )}
         {(review || entry.status === "verified") && (
           <label className="row">
             <input type="checkbox" name="confirm" required />I checked these
@@ -152,7 +204,11 @@ export default function Editor({
           <p>Saving profile changes revokes active shares for this person.</p>
         )}
         <button disabled={busy} className="primary">
-          {review ? "Confirm and save" : "Save " + kind.toLowerCase()}
+          {review
+            ? "Confirm and save"
+            : kind === "Taken"
+              ? "Save medicines"
+              : "Save " + kind.toLowerCase()}
         </button>
       </form>
     </Modal>
@@ -162,6 +218,28 @@ export default function Editor({
 function RecordFields({ kind, data }: { kind: string; data: Data }) {
   return (
     <div className="grid2">
+      {kind === "Prescription" && (
+        <label>
+          Medicine use
+          <select
+            name="Medicine use"
+            defaultValue={data["Medicine use"] || "Assumed taken (unconfirmed)"}
+          >
+            {[
+              "Assumed taken (unconfirmed)",
+              "Confirmed taken",
+              "Partly taken",
+              "Not taken",
+              "Unknown",
+            ].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+          <small>
+            Applies to the entire prescription. Note any exceptions in Notes.
+          </small>
+        </label>
+      )}
       {fields[kind].map((k) => (
         <label key={k}>
           {k}
@@ -316,7 +394,10 @@ function DocumentUpload({
                     ...draft,
                     date: new Date(String(form.get("date"))).toISOString(),
                     data: Object.fromEntries(
-                      fields[kind].map((key) => [key, form.get(key) ?? ""]),
+                      [...fields[kind], "Medicine use"].map((key) => [
+                        key,
+                        form.get(key) ?? "",
+                      ]),
                     ),
                   },
                   file,

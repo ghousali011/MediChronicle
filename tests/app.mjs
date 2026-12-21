@@ -768,6 +768,67 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "patient threads are scoped, renamed and deleted as a unit",
+    async () => {
+      const pid = (await a("profile", { data: { Name: "Chat test" } })).id;
+      const request = { profileId: pid, question: "Patient test" };
+      const thread = (await a("ask", request)).data.thread;
+      const second = await a("ask", {
+        ...request,
+        thread,
+        question: "Follow up",
+      });
+      assert.equal(second.data.thread, thread);
+      const independent = await a("ask", request);
+      assert.notEqual(independent.data.thread, thread);
+      await b("deleteChat", { profileId: other, thread }, 403);
+      await a("renameChat", { profileId: pid, thread, title: "My notes" });
+      const list = async () => (await a("list", { profileId: pid })).records;
+      assert.ok((await list()).some((r) => r.data.title === "My notes"));
+      await a("deleteChat", { profileId: pid, thread });
+      assert.deepEqual(
+        (await list()).map((r) => r.id),
+        [independent.id],
+      );
+    },
+  );
+  await t.test(
+    "batch logging is atomic and prescription use can be corrected",
+    async () => {
+      const pid = (await a("profile", { data: { Name: "Meds" } })).id;
+      const req = {
+        profileId: pid,
+        date: new Date(),
+        items: [{ Medicine: "One" }, { Medicine: "Two" }],
+      };
+      await a(
+        "logMedicines",
+        { ...req, items: [req.items[0], { Reason: "missing name" }] },
+        400,
+      );
+      assert.equal((await a("list", { profileId: pid })).records.length, 0);
+      assert.equal((await a("logMedicines", req)).count, 2);
+      const rx = {
+        profileId: pid,
+        date: new Date(),
+        kind: "Prescription",
+        data: { Medicines: "Test" },
+      };
+      const record = await a("create", rx);
+      assert.equal(record.data["Medicine use"], "Assumed taken (unconfirmed)");
+      await a("edit", {
+        ...rx,
+        id: record.id,
+        data: { ...rx.data, "Medicine use": "Not taken" },
+      });
+      const { records } = await a("list", { profileId: pid });
+      assert.equal(
+        records.find((r) => r.id === record.id).data["Medicine use"],
+        "Not taken",
+      );
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

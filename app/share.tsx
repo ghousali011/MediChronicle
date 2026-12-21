@@ -39,6 +39,27 @@ export default function Sharing({
         }}
       >
         <h3>Select information</h3>
+        <div className="row">
+          {[true, false].map((checked) => (
+            <button
+              key={String(checked)}
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.form
+                  ?.querySelectorAll<HTMLInputElement>("input[type=checkbox]")
+                  .forEach((box) => (box.checked = checked));
+                show(undefined);
+              }}
+            >
+              {checked ? "Select all" : "Unselect all"}
+            </button>
+          ))}
+        </div>
+        <small>
+          Select all includes original files, contact details, AI permissions
+          and every listed record. Only generating a link grants access.
+          Changing selections does not revoke existing links.
+        </small>
         <p>
           Anyone with the link can read selected records, including notes and
           names inside them. Review the contents before sharing.

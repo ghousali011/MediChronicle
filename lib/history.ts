@@ -20,6 +20,17 @@ function validate(kind: string, data: unknown) {
     "Enter record details",
     400,
   );
+  if (kind === "Prescription" && clean.Medicines)
+    clean["Medicine use"] = z
+      .enum([
+        "Assumed taken (unconfirmed)",
+        "Confirmed taken",
+        "Partly taken",
+        "Not taken",
+        "Unknown",
+      ])
+      .default("Assumed taken (unconfirmed)")
+      .parse(obj["Medicine use"] || undefined);
   return clean;
 }
 function fileResponse(e: Entry, bytes: Uint8Array) {
@@ -356,6 +367,13 @@ export async function patient(
     where: { profileId },
     orderBy: [{ date: "desc" }, { id: "asc" }],
   });
+  for (const record of records) {
+    if (record.kind === "Prescription") {
+      const data = record.data as Record<string, string>;
+      if (data.Medicines && !data["Medicine use"])
+        data["Medicine use"] = "Assumed taken (unconfirmed)";
+    }
+  }
   if (action === "list")
     return {
       records,
@@ -389,6 +407,50 @@ export async function patient(
     else await db.profile.delete({ where });
     return { ok: true };
   }
+  if (action === "logMedicines") {
+    const date = z.coerce.date().parse(b.date);
+    const items = z
+      .array(z.record(z.string(), z.string()))
+      .min(1)
+      .max(50)
+      .parse(b.items);
+    return db.entry.createMany({
+      data: items.map((item) => {
+        const data = validate("Taken", item);
+        check(data.Medicine, "Enter each medicine name", 400);
+        return { profileId, kind: "Taken", date, data };
+      }),
+    });
+  }
+  const threadId = () => uuid.parse(b.thread);
+  const thread = () => {
+    const id = threadId();
+    return records.filter(
+      (r) => r.kind === "Chat" && ((r.data as Body).thread ?? r.id) === id,
+    );
+  };
+  if (action === "deleteChat" || action === "renameChat") {
+    const messages = thread();
+    check(messages.length);
+    if (action === "deleteChat")
+      return db.entry.deleteMany({
+        where: {
+          profileId,
+          kind: "Chat",
+          id: { in: messages.map((m) => m.id) },
+        },
+      });
+    const first = messages.at(-1)!;
+    return db.entry.update({
+      where: { id: first.id, profileId },
+      data: {
+        data: {
+          ...(first.data as Record<string, string>),
+          title: z.string().trim().min(1).max(100).parse(b.title),
+        },
+      },
+    });
+  }
   const clinical = records.filter((e) => kinds.includes(e.kind));
   if (action === "ask") {
     await throttle("ai" + owner, 8);
@@ -399,7 +461,16 @@ export async function patient(
       "Emergency contact": contact,
       ...health
     } = profile.data as Record<string, string>;
-    const result = await ask(b, health, clinical);
+    const messages = b.thread ? thread() : [];
+    if (b.thread) check(messages.length);
+    const history = messages
+      .slice(0, 8)
+      .reverse()
+      .map((m) => {
+        const d = m.data as Record<string, string>;
+        return { question: d.question, answer: d.answer.slice(0, 3000) };
+      });
+    const result = await ask({ ...b, history }, health, clinical);
     return db.entry.create({
       data: {
         profileId,
@@ -407,6 +478,7 @@ export async function patient(
         date: new Date(),
         data: {
           ...result,
+          thread: b.thread ? threadId() : randomUUID(),
           links: result.sources.map((i) => clinical[i - 1].id),
         },
       },
