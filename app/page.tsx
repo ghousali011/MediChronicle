@@ -457,9 +457,9 @@ export default function Page() {
               <h2>Ask about {profile.data.Name}’s history</h2>
               <p>
                 Gemini, or Groq if Gemini fails, uses health profile details.
-                Summaries include all clinical records. Questions use up to 40
-                matching records. Check answers against your originals. This is
-                not medical advice.
+                Questions and summaries use all clinical records for this
+                profile. Large histories may require multiple AI requests. Check
+                answers against your originals. This is not medical advice.
               </p>
               <textarea
                 name="question"

@@ -688,7 +688,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       const { rows } = await sql.query(
         `INSERT INTO "Entry" (id,version,"profileId",kind,date,data)
       SELECT 'rx-'||i,'version-'||i,$1,'Prescription',now()-i*interval '1 day',
-      jsonb_build_object('Medicines',case when i=201 then 'private-marker' else 'synthetic-history'||repeat('a',650) end)
+      jsonb_build_object('Medicines',case when i=201 then 'private-marker' else 'synthetic-history'||i||repeat('a',650) end)
       FROM generate_series(1,201) i RETURNING id`,
         [profileId],
       );
@@ -705,6 +705,38 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         assert.deepEqual(result.sources, [1, 200]);
       }
       await guest("sharedAsk", { ...token, question: "Show more" }, 403);
+    },
+  );
+  await t.test(
+    "shared chat combines 200 authorized records and ignores a private prescription",
+    async () => {
+      const token = await share(
+        ["Questions"],
+        Array.from({ length: 200 }, (_, i) => "rx-" + (i + 1)),
+      );
+      const result = await guest("sharedAsk", {
+        ...token,
+        question: "What is the prescription count?",
+      });
+      assert.equal(result.answer, "Reviewed 200 prescriptions");
+      assert.deepEqual(result.sources, [1, 200]);
+    },
+  );
+  await t.test(
+    "patient chat compresses repeats while keeping the oldest source link",
+    async () => {
+      await sql.query(
+        `INSERT INTO "Entry" (id,version,"profileId",kind,date,data)
+    SELECT 'repeat-'||i,'repeat-version-'||i,$1,'Prescription',now()-i*interval '1 day',
+    jsonb_build_object('Medicines','synthetic-history') FROM generate_series(1,80) i`,
+        [family],
+      );
+      const { data } = await a("ask", {
+        profileId: family,
+        question: "What is the duplicate prescription count?",
+      });
+      assert.equal(data.answer, "Reviewed 80 prescriptions");
+      assert.deepEqual(data.links, ["repeat-1", "repeat-80"]);
     },
   );
   await t.test(

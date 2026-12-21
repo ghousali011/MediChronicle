@@ -85,15 +85,28 @@ global.fetch = async (url, options) => {
   if (body.includes("synthetic-history")) {
     const request = JSON.parse(body);
     const { input } = JSON.parse(request.contents[0].parts[0].text);
+    const chat = input.question.includes("prescription count");
     if (
       !request.systemInstruction.parts[0].text.includes(
-        "one integrated clinical overview",
+        chat
+          ? "question-specific evidence"
+          : "one integrated clinical overview",
       )
     )
       return Response.json({}, { status: 400 });
     const ids = input.records
-      ? input.records.map((r) => r.source)
+      ? input.records.flatMap((r) => [
+          r.source,
+          ...(r.repeats ?? []).map((x) => x.source),
+        ])
       : input.briefs.flatMap((b) => b.sources);
+    if (
+      chat &&
+      input.question.includes("duplicate") &&
+      input.records?.length !== 1
+    )
+      return Response.json({}, { status: 400 });
+    ids.sort((a, b) => a - b);
     const answer = input.partial
       ? "synthetic-history"
       : "Reviewed " + new Set(ids).size + " prescriptions";

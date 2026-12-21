@@ -53,15 +53,18 @@ const replySchema = z.object({
 });
 
 // Keep original source numbers through every reduction. Never silently drop older records.
-async function summarize(
+async function answerHistory(
   task: string,
   question: string,
   profile: unknown,
   records: Entry[],
 ) {
   const common = { today: new Date(), question, profile };
-  const batches: ReturnType<typeof publicEntry>[][] = [[]];
-  let size = 0;
+  type Item = ReturnType<typeof publicEntry> & {
+    repeats?: { source: number; date: Date }[];
+  };
+  const context: Item[] = [];
+  const unique = new Map<string, Item>();
   for (const [index, record] of records.entries()) {
     const entry = publicEntry(record, index);
     entry.data = Object.fromEntries(
@@ -69,6 +72,37 @@ async function summarize(
         ([, value]) => value,
       ),
     );
+    if (task === "Question") {
+      // Keep every occurrence but transmit identical clinical text only once.
+      const key = JSON.stringify([entry.kind, entry.status, entry.data]);
+      const previous = unique.get(key);
+      if (previous) {
+        (previous.repeats ??= []).push({
+          source: entry.source,
+          date: entry.date,
+        });
+        continue;
+      }
+      unique.set(key, entry);
+    }
+    context.push(entry);
+  }
+  // Prioritize matching evidence without losing records that use different terminology.
+  if (task === "Question") {
+    const words = (text: string) =>
+      new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    const terms = words(question);
+    const scores = new Map(
+      context.map((entry) => {
+        const tokens = words(JSON.stringify(entry));
+        return [entry, [...terms].filter((term) => tokens.has(term)).length];
+      }),
+    );
+    context.sort((a, b) => scores.get(b)! - scores.get(a)!);
+  }
+  const batches: Item[][] = [[]];
+  let size = 0;
+  for (const entry of context) {
     const length = JSON.stringify(entry).length;
     if (size && size + length > 100000) {
       batches.push([]);
@@ -88,7 +122,10 @@ async function summarize(
     briefs.push(
       await reduce(
         { ...common, partial: batches.length > 1, records: batch },
-        batch.map((e) => e.source),
+        batch.flatMap((e) => [
+          e.source,
+          ...(e.repeats ?? []).map((r) => r.source),
+        ]),
       ),
     );
   }
@@ -105,7 +142,11 @@ async function summarize(
     }
     briefs = next;
   }
-  return { ...briefs[0], question, recordCount: records.length };
+  return {
+    ...briefs[0],
+    question,
+    ...(task === "Question" ? {} : { recordCount: records.length }),
+  };
 }
 async function ask(b: Body, data: unknown, records: Entry[]) {
   const question = z
@@ -121,32 +162,7 @@ async function ask(b: Body, data: unknown, records: Entry[]) {
       ? "Specialty"
       : "Summary"
     : "Question";
-  if (task !== "Question") return summarize(task, question, data, records);
-  const terms = question
-    .toLowerCase()
-    .split(/\W+/)
-    .filter((t) => t.length > 3);
-  const context = records
-    .map(publicEntry)
-    .map((e) => ({
-      ...e,
-      score: terms.filter((t) => JSON.stringify(e).toLowerCase().includes(t))
-        .length,
-    }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 40);
-  const response = await generate(task, {
-    today: new Date(),
-    question,
-    profile: data,
-    records: context,
-  });
-  const result = replySchema.parse(response);
-  return {
-    ...result,
-    question,
-    sources: result.sources.filter((i) => context.some((e) => e.source === i)),
-  };
+  return answerHistory(task, question, data, records);
 }
 export async function shared(action: string, b: Body) {
   const hash = digest(z.string().length(43).parse(b.token));
