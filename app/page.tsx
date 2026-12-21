@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import {
+  CalendarCheck,
   LayoutDashboard,
   Menu,
   Users,
@@ -30,6 +31,8 @@ import {
   useTask,
 } from "./ui";
 import { kinds } from "../lib/fields";
+import CarePlan, { checkDate } from "./care-plan";
+import { dayKey } from "../lib/care";
 import Assistant from "./assistant";
 import Auth from "./auth";
 import Editor from "./editor";
@@ -45,6 +48,7 @@ const tabs = [
   "AI assistant",
   "Share history",
   "Settings",
+  "Care plan",
 ];
 const icons = [
   LayoutDashboard,
@@ -57,6 +61,7 @@ const icons = [
   Sparkles,
   QrCode,
   Settings,
+  CalendarCheck,
 ];
 const types = ["", "", "", "Visit", "Prescription", "Lab", "Taken"];
 export default function Page() {
@@ -145,8 +150,14 @@ export default function Page() {
   const add = (kind: string) => edit({ kind });
   const reminders = records.filter((e) =>
     e.kind === "Memory"
-      ? e.data["Follow-up"] && e.data.Outcome !== "Recovered"
+      ? checkDate(e)
       : e.data["Follow-up"] >= new Date().toISOString().slice(0, 10),
+  );
+  const due = content.reminders.filter(
+    (r: Data) => r.date.slice(0, 10) <= dayKey(),
+  );
+  const checkIns = reminders.filter(
+    (r) => checkDate(r) && checkDate(r) <= dayKey(),
   );
   const navigation = (
     <nav>
@@ -302,6 +313,33 @@ export default function Page() {
                 );
               })}
             </div>
+            <section className="panel stack">
+              <div className="spread">
+                <h3 className="row">
+                  <CalendarCheck size={20} />
+                  Care plan
+                </h3>
+                <button onClick={() => go(10)}>Open care plan</button>
+              </div>
+              {due.length + checkIns.length ? (
+                <>
+                  <strong>
+                    {due.length} reminders due · {checkIns.length} symptom
+                    check-ins due
+                  </strong>
+                  {due.slice(0, 3).map((r: Data) => (
+                    <button key={r.id} onClick={() => go(10)}>
+                      {r.data.title} · {r.date.slice(0, 10)}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <p>
+                  Manage reminders, explore recurring topics and find previous
+                  doctors.
+                </p>
+              )}
+            </section>
             <h3>Quick actions</h3>
             <div className="row">
               {[
@@ -350,11 +388,14 @@ export default function Page() {
                 <h3>Follow-ups</h3>
                 {!reminders.length && <p>No upcoming follow-ups recorded.</p>}
                 {reminders.map((e) => (
-                  <button key={e.id} onClick={() => go(2, e.id)}>
+                  <button
+                    key={e.id}
+                    onClick={() => (e.kind === "Memory" ? go(10) : go(2, e.id))}
+                  >
                     {e.kind === "Memory"
                       ? "Check in · " + e.data.Notes.slice(0, 55)
                       : e.data.Doctor}{" "}
-                    · {e.data["Follow-up"]}
+                    · {checkDate(e) || e.data["Follow-up"]}
                   </button>
                 ))}
                 <div className="line">
@@ -506,6 +547,16 @@ export default function Page() {
             shares={content.shares}
             profileId={profileId}
             reload={refresh}
+          />
+        )}
+        {tab === 10 && (
+          <CarePlan
+            key={profileId}
+            profileId={profileId}
+            records={records}
+            content={content}
+            reload={refresh}
+            source={(id) => go(2, id)}
           />
         )}
         {tab === 9 && (

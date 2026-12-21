@@ -90,6 +90,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     DATABASE_URL: url.href,
     KEY_SECRET: randomBytes(32).toString("hex"),
     SESSION_SECRET: randomBytes(32).toString("hex"),
+    CRON_SECRET: randomUUID(),
     SMTP_HOST: "127.0.0.1",
     SMTP_PORT: String(smtp.server.address().port),
     SMTP_USER: "",
@@ -994,6 +995,112 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       assert.equal((await list()).length, 1);
       await patient("delete", { profileId, id: saved.id });
       assert.equal((await list()).length, 0);
+    },
+  );
+  await t.test(
+    "check-ins retain progress, stop on recovery and remove old shared versions",
+    async () => {
+      const note = await a("create", {
+        profileId,
+        kind: "Memory",
+        date: new Date(),
+        data: { Category: "Symptom", Notes: "Test fever", Severity: "6" },
+      });
+      const { url } = await a("share", {
+        profileId,
+        ids: [note.id],
+        scope: [],
+        includeMemories: true,
+      });
+      const body = {
+        profileId,
+        id: note.id,
+        version: note.version,
+        outcome: "Improving",
+        severity: "3",
+        next: "2099-01-01",
+      };
+      await b("checkIn", body, 403);
+      const update = await a("checkIn", body);
+      await a("checkIn", body, 409);
+      assert.equal(
+        (await guest("shared", { token: url.split("#")[1] })).records.length,
+        0,
+      );
+      const recovered = await a("checkIn", {
+        ...body,
+        outcome: "Recovered",
+        severity: "0",
+        version: update.version,
+      });
+      assert.match(
+        recovered.data["Check-ins"],
+        /Improving · 3\/10[\s\S]*Recovered · 0\/10/,
+      );
+      assert.equal(recovered.data["Follow-up"], "");
+      assert.equal(recovered.data.Severity, "6");
+    },
+  );
+  await t.test(
+    "private reminders require opt-in, batch emails and advance without logging doses",
+    async () => {
+      const day = new Date().toISOString().slice(0, 10);
+      const payload = {
+        profileId,
+        day,
+        data: {
+          title: "private-medication",
+          type: "Medication",
+          email: false,
+          until: "2099-01-01",
+        },
+      };
+      await a("scheduleReminder", payload, 400);
+      payload.data.confirmed = true;
+      const local = await a("scheduleReminder", payload);
+      await a("share", { profileId, ids: [local.id], scope: [] }, 400);
+      const job = () =>
+        fetch(origin + "/api/reminders", {
+          headers: { authorization: "Bearer " + env.CRON_SECRET },
+        }).then((r) => r.json());
+      assert.equal((await fetch(origin + "/api/reminders")).status, 401);
+      assert.equal((await job()).sent, 0);
+      payload.data.email = true;
+      const email = await a("scheduleReminder", payload);
+      await a("scheduleReminder", payload);
+      await b(
+        "removeReminder",
+        { profileId, id: email.id, version: email.version },
+        403,
+      );
+      const responses = await Promise.all([job(), job()]);
+      assert.equal(
+        responses.reduce((n, r) => n + r.sent, 0),
+        1,
+      );
+      assert.match(inbox.get(first.email), /Your MediChronicle reminder/);
+      assert.ok(!inbox.get(first.email).includes(payload.data.title));
+      assert.equal((await job()).sent, 0);
+      await sql.query(
+        `UPDATE "Entry" SET status='sent 2001-01-01' WHERE id=$1`,
+        [email.id],
+      );
+      assert.equal((await job()).sent, 1);
+      assert.equal((await job()).sent, 0);
+      const after = await a("completeReminder", {
+        profileId,
+        id: email.id,
+        version: email.version,
+      });
+      assert.ok(after.date.slice(0, 10) > day);
+      await a("removeReminder", {
+        profileId,
+        id: after.id,
+        version: after.version,
+      });
+      const result = await a("list", { profileId });
+      assert.equal(result.reminders.length, 2);
+      assert.ok(!JSON.stringify(result.records).includes(payload.data.title));
     },
   );
   await t.test(

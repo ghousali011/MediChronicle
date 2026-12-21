@@ -132,4 +132,22 @@ Saved notes are patient reports used in subsequent AI requests for that profile.
 
 The doctor view receives only selected record versions. **Select all** excludes Memory entries. Select individual notes under **Optional personal memories**. Updating a note invalidates its previously shared version. Chat transcripts and private cross-chat context are excluded from doctor AI requests.
 
-The symptom conversation is experimental. A small local phrase list can display an emergency warning even without a provider. It can miss emergencies or flag historical or negated statements. A missing warning does not indicate safety. Model-generated questions, self-care information and previous clinician matches require clinical review. There is no background monitoring, emergency dispatch or scheduled email service. Test with synthetic data pending clinical and privacy review.
+The symptom conversation is experimental. A small local phrase list can display an emergency warning even without a provider. It can miss emergencies or flag historical or negated statements. A missing warning does not indicate safety. Model-generated questions, self-care information and previous clinician matches require clinical review. There is no clinical monitoring or emergency dispatch. Test with synthetic data pending clinical and privacy review.
+
+### Care plan
+
+Open **Care plan** from the patient menu or dashboard. The selected profile controls all results. New symptom memories without a follow-up date prompt a next-day check-in on the dashboard for up to 30 days. Setting an explicit date overrides that default. Check-ins record dated patient reports and optional 0–10 severity. Choosing Recovered clears the check-in date. Each response changes the memory version, so a previously shared copy is no longer accessible. A new share of that note includes its check-in history.
+
+Repeated topics count distinct UTC dates across saved records. They may reflect duplicate documentation, negative findings or separate events. Follow the source buttons to review the underlying reports. Doctor matching uses local text, aliases, specialty, number of matching records and recency. It does not verify credentials, evaluate care quality or identify the best clinician. Both features run without AI requests.
+
+**Reminders** are private entries, separate from clinical records, AI context and doctor shares. They can be added for appointments, lab work, personal tasks, symptom check-ins and confirmed medication schedules. Marking Done advances a repeating checklist or removes a completed reminder. It never records a dose. Manage personal reminders separately from the source record, including after recovery or changes to a prescription.
+
+**Optional email delivery on Vercel**
+
+1. Configure SMTP, EMAIL_FROM and APP_URL as above. Set CRON_SECRET in production to a new independent random secret of at least 16 characters. Generate it locally with the command below. Never commit it.
+2. Redeploy. The schedule in vercel.json calls GET /api/reminders daily at approximately 08:00 UTC in production. Vercel supplies the secret in the Authorization header. Without configuration the endpoint returns 401 and in-app reminders remain available.
+3. Enable email on individual reminders. The verified account owner receives a generic sign-in link for due items across their profiles. Messages omit patient names, symptoms and reminder titles. Repeating email reminders can recur through the end date. Requests arriving after the daily run wait for the next run. Delivery is best effort, subject to SMTP and scheduler availability. Do not use this as a precise medication alarm or emergency system.
+
+```sh
+openssl rand -hex 32
+```

@@ -1,3 +1,4 @@
+import { emailReady, reminderAction } from "./reminders";
 import { proposal, suggestion } from "./memory";
 import { relevantMessages } from "./companion";
 import { localResponse, terms } from "./companion";
@@ -421,7 +422,9 @@ export async function patient(
   }
   if (action === "list")
     return {
-      records,
+      records: records.filter((e) => e.kind !== "Reminder"),
+      reminders: records.filter((e) => e.kind === "Reminder"),
+      emailReady: emailReady(),
       shares: await db.share.findMany({
         where: { profileId },
         omit: { hash: true },
@@ -429,6 +432,51 @@ export async function patient(
         include: { accesses: { orderBy: { at: "desc" } } },
       }),
     };
+  if (
+    ["scheduleReminder", "completeReminder", "removeReminder"].includes(action)
+  )
+    return reminderAction(action, profileId, b, records);
+  if (action === "checkIn") {
+    const item = records.find((e) => e.id === b.id && e.kind === "Memory");
+    check(
+      item && item.version === b.version,
+      "Note changed or unavailable",
+      409,
+    );
+    const outcome = z
+      .enum(["Recovered", "Improving", "Unchanged", "Worse"])
+      .parse(b.outcome);
+    const severity = z
+      .string()
+      .regex(/^(10|[0-9])?$/)
+      .parse(b.severity ?? "");
+    const next =
+      outcome !== "Recovered" && b.next ? z.iso.date().parse(b.next) : "";
+    check(
+      !next || next >= new Date().toISOString().slice(0, 10),
+      "Choose today or a future date",
+      400,
+    );
+    const previous = item.data as Record<string, string>;
+    const line =
+      new Date().toISOString().slice(0, 10) +
+      " · " +
+      outcome +
+      (severity ? " · " + severity + "/10" : "");
+    const data = validate("Memory", {
+      ...previous,
+      Outcome: outcome,
+      "Follow-up": next,
+    });
+    data["Check-ins"] = z
+      .string()
+      .max(12000)
+      .parse([previous["Check-ins"], line].filter(Boolean).join("\n"));
+    return db.entry.update({
+      where: { id: item.id, profileId, version: item.version },
+      data: { data, version: randomUUID() },
+    });
+  }
   if (action === "deleteProfile" || action === "deleteAccount") {
     const account = await db.account.findUniqueOrThrow({
       where: { id: owner },
@@ -486,6 +534,9 @@ export async function patient(
         "Memory changed. Reopen it before updating.",
         409,
       );
+    if (target && data)
+      data["Check-ins"] =
+        (target.data as Record<string, string>)["Check-ins"] || "";
     const date = dismiss ? null : z.coerce.date().parse(b.date);
     const origins = z
       .object({ messages: z.array(uuid) })
@@ -734,7 +785,15 @@ export async function patient(
     return db.entry.update({
       where: target,
       data: {
-        data: validate(e.kind, b.data),
+        data: {
+          ...validate(e.kind, b.data),
+          ...(e.kind === "Memory"
+            ? {
+                "Check-ins":
+                  (e.data as Record<string, string>)["Check-ins"] || "",
+              }
+            : {}),
+        },
         date: z.coerce.date().parse(b.date),
         version: randomUUID(),
         status: confirm ? "verified" : "manual",

@@ -77,3 +77,17 @@ export async function sendLink(
     ].join("\n"),
   });
 }
+
+export async function sendReminder(to: string) {
+  const mail = mailConfig();
+  check(mail, "Email delivery has not been configured", 503);
+  await nodemailer.createTransport(mail.options).sendMail({
+    from: { name: "MediChronicle", address: mail.from },
+    to,
+    subject: "Your MediChronicle reminder",
+    text:
+      "You have a reminder. Sign in to review it in your dashboard.\n" +
+      appOrigin() +
+      "\nManage your reminders in Care plan.",
+  });
+}
