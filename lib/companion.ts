@@ -44,12 +44,81 @@ export function memoryDraft(question: string) {
 }
 export function terms(text: string) {
   const words = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-  for (const [pattern, tag] of [
-    [/headache|head pain|sar (?:mein |ka )?dard|سر درد/i, "headache"],
-    [/sore throat|throat pain|pharyngitis|gal[ae] (?:mein )?dard/i, "throat"],
-    [/panadol|paracetamol|acetaminophen/i, "paracetamol"],
-    [/fever|bukhar|بخار/i, "fever"],
-  ] as const)
-    if (pattern.test(text)) words.add(tag);
+  for (const concept of conceptsFor(text)) words.add(concept);
   return words;
+}
+
+// Concept tags aid retrieval only. They are never supplied as medical facts.
+const concepts: Record<string, RegExp> = {
+  headache: /headache|head pain|sar (?:mein |ka )?dard|سر درد/i,
+  throat:
+    /sore throat|throat pain|pharyngitis|gal[ae] (?:mein )?dard|گلے میں درد/i,
+  paracetamol: /panadol|paracetamol|acetaminophen/i,
+  fever: /fever|bukhar|بخار/i,
+  glucose: /diabet|blood sugar|glucose|hba1c|شوگر/i,
+  pressure: /hypertension|blood pressure|\bbp\b/i,
+  reaction: /allerg|reaction|side effect|adverse/i,
+  respiratory: /breath|asthma|wheez|saans/i,
+  gastric: /gastric|stomach|abdominal|pait (?:mein )?dard/i,
+  dizziness: /dizz|vertigo|lightheaded|chakkar/i,
+  medication: /medicin|medication|tablet|dose|dawai|prescri/i,
+  sleep: /sleep|insomnia|neend/i,
+};
+const stop = new Set(
+  "what where when why did does had have has how about any can could should with and the this that from was were are you your for now again earlier before previous records record remember tell last time after today more like other some been having please".split(
+    " ",
+  ),
+);
+export function conceptsFor(text: string) {
+  return Object.keys(concepts).filter((k) => concepts[k].test(text));
+}
+export function relevantMessages(
+  question: string,
+  items: { date: Date; message: string }[],
+) {
+  const tokens = (s: string) =>
+    new Set(
+      [...terms(s)].filter(
+        (w) => w.length >= 3 && !stop.has(w) && !/^[0-9]+$/.test(w),
+      ),
+    );
+  const query = tokens(question);
+  const rows = items.map((item) => ({
+    ...item,
+    words: tokens(item.message),
+  }));
+  const weights = new Map(
+    [...query].map((w) => [
+      w,
+      1 +
+        Math.log(
+          (1 + rows.length) / (1 + rows.filter((r) => r.words.has(w)).length),
+        ),
+    ]),
+  );
+  const ranked = rows
+    .map((r) => ({
+      ...r,
+      score:
+        [...query].reduce(
+          (score, w) =>
+            score +
+            (r.words.has(w)
+              ? weights.get(w)! * (Object.hasOwn(concepts, w) ? 2 : 1)
+              : 0),
+          0,
+        ) / Math.sqrt(1 + r.words.size),
+    }))
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  return ranked
+    .filter((r) => {
+      const key = r.message.toLowerCase().trim();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 8)
+    .map(({ date, message }) => ({ date, message }));
 }

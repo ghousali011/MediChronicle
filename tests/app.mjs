@@ -929,6 +929,74 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "memory review is private, traceable, scoped and versioned",
+    async () => {
+      const patient = session();
+      await register(patient, user());
+      const profileId = (await patient("home")).profiles[0].id;
+      const ask = (question, recall = false) =>
+        patient("ask", { profileId, question, recall });
+      const first = await ask("I took Panadol and felt better");
+      assert.equal(first.data.draft.Medicine, "Panadol");
+      assert.equal(first.data.draft.Effect, "felt better");
+      assert.equal(first.data.draft.Reaction, "");
+      const list = async () =>
+        (await patient("list", { profileId })).records.filter(
+          (r) => r.kind === "Memory",
+        );
+      assert.equal((await list()).length, 0);
+      const unrelated = await ask("I have a fever");
+      assert.equal(
+        (await ask("Which acetaminophen experiences?", true)).data.answer,
+        "Matched one",
+      );
+      const review = {
+        profileId,
+        source: first.id,
+        data: first.data.draft,
+        date: first.date,
+      };
+      await b("reviewMemory", { ...review, profileId: other }, 403);
+      const saved = await patient("reviewMemory", review);
+      await patient("reviewMemory", review, 409);
+      assert.deepEqual(saved.extraction.messages, [first.id]);
+      const { url } = await patient("share", {
+        profileId,
+        ids: [saved.id],
+        scope: [],
+        includeMemories: true,
+      });
+      const token = url.split("#")[1];
+      const view = await guest("shared", { token });
+      assert.equal(view.records.length, 1);
+      assert.ok(!JSON.stringify(view).includes(first.id));
+      const second = await ask("My headache improved");
+      const merge = {
+        ...review,
+        source: second.id,
+        id: saved.id,
+        version: saved.version,
+        data: { ...review.data, Notes: "Updated patient account" },
+      };
+      await patient("reviewMemory", { ...merge, version: "obsolete" }, 409);
+      const updated = await patient("reviewMemory", merge);
+      assert.deepEqual(updated.extraction.messages, [first.id, second.id]);
+      assert.equal((await list()).length, 1);
+      assert.equal((await guest("shared", { token })).records.length, 0);
+      await patient("reviewMemory", {
+        profileId,
+        source: unrelated.id,
+        dismiss: true,
+      });
+      await patient("reviewMemory", { ...review, source: unrelated.id }, 409);
+      assert.equal((await ask("Should I take Panadol?")).data.draft, undefined);
+      await patient("deleteChat", { profileId, thread: first.data.thread });
+      assert.equal((await list()).length, 1);
+      await patient("delete", { profileId, id: saved.id });
+      assert.equal((await list()).length, 0);
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

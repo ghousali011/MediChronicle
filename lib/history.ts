@@ -1,3 +1,5 @@
+import { proposal, suggestion } from "./memory";
+import { relevantMessages } from "./companion";
 import { localResponse, terms } from "./companion";
 import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
@@ -69,6 +71,7 @@ function publicEntry(e: Entry, i: number) {
   };
 }
 const replySchema = z.object({
+  memory: proposal.optional(),
   answer: z.string(),
   sources: z.array(z.number()),
 });
@@ -167,7 +170,11 @@ async function answerHistory(
     briefs = next;
   }
   return {
-    ...briefs[0],
+    answer: briefs[0].answer,
+    sources: briefs[0].sources,
+    ...(!doctor && task === "Question" && briefs[0].memory
+      ? { memory: briefs[0].memory }
+      : {}),
     question,
     ...(task === "Question" ? {} : { recordCount: records.length }),
   };
@@ -460,6 +467,57 @@ export async function patient(
       }),
     });
   }
+  if (action === "reviewMemory") {
+    const source = records.find((r) => r.kind === "Chat" && r.id === b.source);
+    check(source);
+    const { draft, memoryState, ...chat } = source.data as Record<
+      string,
+      string
+    >;
+    check(!memoryState, "Message already reviewed", 409);
+    const dismiss = b.dismiss === true;
+    const data = dismiss ? null : validate("Memory", b.data);
+    const target = b.id
+      ? records.find((r) => r.id === b.id && r.kind === "Memory")
+      : undefined;
+    if (b.id)
+      check(
+        target && target.version === b.version,
+        "Memory changed. Reopen it before updating.",
+        409,
+      );
+    const date = dismiss ? null : z.coerce.date().parse(b.date);
+    const origins = z
+      .object({ messages: z.array(uuid) })
+      .safeParse(target?.extraction);
+    const extraction = {
+      messages: [...(origins.success ? origins.data.messages : []), source.id],
+    };
+    return db.$transaction(async (tx) => {
+      const updated = await tx.entry.updateMany({
+        where: {
+          profileId,
+          id: source.id,
+          version: source.version,
+          kind: "Chat",
+        },
+        data: {
+          version: randomUUID(),
+          data: { ...chat, memoryState: dismiss ? "dismissed" : "saved" },
+        },
+      });
+      check(updated.count === 1, "Message changed. Refresh and retry.", 409);
+      if (!data || !date) return { ok: true };
+      if (target)
+        return tx.entry.update({
+          where: { id: target.id, version: target.version, profileId },
+          data: { data, extraction, date, version: randomUUID() },
+        });
+      return tx.entry.create({
+        data: { profileId, kind: "Memory", data, date, extraction },
+      });
+    });
+  }
   const threadId = () => uuid.parse(b.thread);
   const thread = () => {
     const id = threadId();
@@ -509,32 +567,25 @@ export async function patient(
         return { question: d.question, answer: d.answer.slice(0, 3000) };
       });
     // Retrieve only earlier patient messages, never prior assistant claims.
-    const keywords = terms(String(b.question));
     const recall =
       b.recall === true && !b.summary
-        ? records
-            .filter(
-              (r) =>
-                r.kind === "Chat" &&
-                ((r.data as Body).thread ?? r.id) !== b.thread &&
-                !(r.data as Body).recordCount,
-            )
-            .map((r) => ({
-              date: r.date,
-              message: String((r.data as Body).question),
-            }))
-            .map((r) => {
-              const tokens = terms(r.message);
-              return {
-                ...r,
-                score: [...keywords].filter(
-                  (t) => t.length > 2 && tokens.has(t),
-                ).length,
-              };
-            })
-            .sort((a, b) => b.score - a.score)
-            .slice(0, 8)
-            .map(({ date, message }) => ({ date, message }))
+        ? relevantMessages(
+            String(b.question),
+            records
+              .filter((r) => {
+                const d = r.data as Body;
+                return (
+                  r.kind === "Chat" &&
+                  (d.thread ?? r.id) !== b.thread &&
+                  d.recordCount == null &&
+                  !d.memoryState
+                );
+              })
+              .map((r) => ({
+                date: r.date,
+                message: String((r.data as Body).question),
+              })),
+          )
         : undefined;
     const result = await ask(
       { ...b, history },
@@ -543,13 +594,16 @@ export async function patient(
       false,
       recall,
     );
+    const { memory, ...reply } = result as typeof result & { memory?: unknown };
+    const draft = !b.summary ? suggestion(reply.question, memory) : undefined;
     return db.entry.create({
       data: {
         profileId,
         kind: "Chat",
         date: new Date(),
         data: {
-          ...result,
+          ...reply,
+          ...(draft ? { draft } : {}),
           thread: b.thread ? threadId() : randomUUID(),
           links: result.sources.map((i) => clinical[i - 1].id),
         },
@@ -673,6 +727,7 @@ export async function patient(
   if (action === "edit") {
     const confirm =
       b.confirm === true &&
+      ["Prescription", "Lab"].includes(e.kind) &&
       !!e.extraction &&
       ["unverified", "verified"].includes(e.status);
     check(e.status !== "processing" && (!b.confirm || confirm));

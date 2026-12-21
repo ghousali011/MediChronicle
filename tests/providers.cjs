@@ -80,6 +80,43 @@ global.fetch = async (url, options) => {
       ],
     });
   }
+  if (
+    body.includes("I took Panadol") ||
+    body.includes("Which acetaminophen experiences")
+  ) {
+    const payload = JSON.parse(body);
+    const { input } = JSON.parse(payload.contents[0].parts[0].text);
+    if (!payload.generationConfig.responseSchema.properties.memory)
+      return Response.json({}, { status: 400 });
+    const reply = input.question.startsWith("Which acetaminophen")
+      ? {
+          answer:
+            input.recall?.length === 1 &&
+            input.recall[0].message.startsWith("I took Panadol")
+              ? "Matched one"
+              : "Incorrect recall",
+          sources: [],
+        }
+      : {
+          answer: "Noted",
+          sources: [],
+          memory: {
+            quote: input.question,
+            category: "Medication experience",
+            medicine: "Panadol",
+            effect: "felt better",
+            reaction: "invented reaction",
+          },
+        };
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: JSON.stringify(reply) }] },
+        },
+      ],
+    });
+  }
   if (body.includes("memory-check")) {
     const request = JSON.parse(body);
     const { input } = JSON.parse(request.contents[0].parts[0].text);

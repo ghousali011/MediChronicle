@@ -1,4 +1,9 @@
-import { memoryDraft, urgentWarning } from "../lib/companion";
+import {
+  memoryDraft,
+  urgentWarning,
+  terms,
+  conceptsFor,
+} from "../lib/companion";
 import { useState, useRef, useEffect } from "react";
 import { Plus, Send, Sparkles, Trash2, Pencil } from "lucide-react";
 import { api, Data, date, useTask } from "./ui";
@@ -22,6 +27,45 @@ export default function Assistant({
 }) {
   const [recall, allow] = useState(false);
   const memories = records.filter((e) => e.kind === "Memory");
+  const [findMemory, setFindMemory] = useState("");
+  const pending = chats.filter((c) => c.data.draft && !c.data.memoryState);
+  const shown = memories.filter((m) => {
+    if (!findMemory.trim()) return true;
+    const text = Object.values(m.data).join(" ").toLowerCase();
+    return (
+      text.includes(findMemory.trim().toLowerCase()) ||
+      conceptsFor(findMemory).some((c) => terms(text).has(c))
+    );
+  });
+  function review(id: string, existing?: Data) {
+    const msg = chats.find((c) => c.id === id)!;
+    const draft = msg.data.draft || memoryDraft(msg.data.question);
+    const data = existing ? { ...existing.data } : draft;
+    if (
+      existing &&
+      !data.Notes.toLowerCase().includes(draft.Notes.toLowerCase())
+    ) {
+      data.Notes += "\n" + date(msg.date) + " · " + draft.Notes;
+    }
+    edit({
+      ...existing,
+      kind: "Memory",
+      date: existing?.date || msg.date,
+      chatSource: id,
+      quote: msg.data.question,
+      data,
+    });
+  }
+  function related(text: string) {
+    const tags = conceptsFor(text);
+    return memories
+      .filter(
+        (m) =>
+          m.data.Notes.toLowerCase().trim() === text.trim().toLowerCase() ||
+          tags.some((t) => terms(m.data.Notes).has(t)),
+      )
+      .slice(0, 3);
+  }
   const doctors = new Map<string, Data[]>();
   for (const entry of records) {
     const name = entry.data.Doctor?.trim();
@@ -88,6 +132,47 @@ export default function Assistant({
           <Plus size={17} />
           New chat
         </button>
+        {pending.length > 0 && (
+          <details className="companion">
+            <summary>Review suggestions ({pending.length})</summary>
+            <div className="stack">
+              <small>
+                Drafts use your messages. Only reviewed notes join your health
+                history. Dismissed messages stay in their chats and are excluded
+                from cross-chat recall.
+              </small>
+              {pending.map((c) => (
+                <div className="stack line" key={c.id}>
+                  <small>
+                    {date(c.date)} · {c.data.draft.Category}
+                  </small>
+                  <p>{c.data.question}</p>
+                  <button onClick={() => review(c.id)}>Review new note</button>
+                  {related(c.data.question).map((m) => (
+                    <button key={m.id} onClick={() => review(c.id, m)}>
+                      Combine with {date(m.date)} · {m.data.Notes.slice(0, 50)}
+                    </button>
+                  ))}
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await api("reviewMemory", {
+                          profileId,
+                          source: c.id,
+                          dismiss: true,
+                        });
+                        await reload();
+                      })
+                    }
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         <details className="companion">
           <summary>Health memory ({memories.length})</summary>
           <div className="stack">
@@ -99,12 +184,44 @@ export default function Assistant({
             <button onClick={() => edit({ kind: "Memory" })}>
               Add a memory
             </button>
-            {memories.map((m) => (
+            <input
+              type="search"
+              aria-label="Search memories"
+              placeholder="Search memories"
+              value={findMemory}
+              onChange={(e) => setFindMemory(e.target.value)}
+            />
+            {shown.length === 0 && <small>No matching memories</small>}
+            {shown.map((m) => (
               <div key={m.id} className="stack line">
                 <small>
                   {date(m.date)} · {m.data.Category}
                 </small>
                 <p>{m.data.Notes}</p>
+                {["Medicine", "Effect", "Reaction", "Duration", "Severity"].map(
+                  (field) =>
+                    m.data[field] && (
+                      <small key={field}>
+                        {field} · {m.data[field]}
+                      </small>
+                    ),
+                )}
+                {m.extraction?.messages?.map((id: string) => {
+                  const origin = chats.find((c) => c.id === id);
+                  return origin ? (
+                    <details key={id}>
+                      <summary>Source · {date(origin.date)}</summary>
+                      <p>{origin.data.question}</p>
+                      <button
+                        onClick={() => choose(origin.data.thread || origin.id)}
+                      >
+                        Open chat
+                      </button>
+                    </details>
+                  ) : (
+                    <small key={id}>Source chat deleted</small>
+                  );
+                })}
                 {m.data.Outcome && <strong>{m.data.Outcome}</strong>}
                 {m.data["Follow-up"] && m.data.Outcome !== "Recovered" && (
                   <small>Check in · {m.data["Follow-up"]}</small>
@@ -207,24 +324,25 @@ export default function Assistant({
           {current
             .slice()
             .reverse()
-            .map(({ id, date: when, data: d }) => (
+            .map(({ id, data: d }) => (
               <article className="stack" key={id}>
                 <strong>{d.question}</strong>
                 <p>{d.answer}</p>
                 <div className="row">
-                  {d.recordCount == null && (
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        edit({
-                          kind: "Memory",
-                          date: when,
-                          data: memoryDraft(d.question),
-                        })
-                      }
-                    >
-                      Review & remember
-                    </button>
+                  {d.recordCount == null && !d.memoryState && (
+                    <>
+                      <button disabled={busy} onClick={() => review(id)}>
+                        Review & remember
+                      </button>
+                      {d.draft && <small>Suggested · {d.draft.Category}</small>}
+                      {d.draft &&
+                        related(d.question).map((m) => (
+                          <button key={m.id} onClick={() => review(id, m)}>
+                            Combine with {date(m.date)} ·{" "}
+                            {m.data.Notes.slice(0, 50)}
+                          </button>
+                        ))}
+                    </>
                   )}
                   {d.links?.map((link: string, i: number) => (
                     <button key={link} onClick={() => source(link)}>

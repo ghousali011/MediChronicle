@@ -82,10 +82,18 @@ export default function Editor({
             }
             const file = f.get("file") as File | null;
             const result = await api(
-              profile ? "profile" : entry.id ? "edit" : "create",
+              entry.chatSource
+                ? "reviewMemory"
+                : profile
+                  ? "profile"
+                  : entry.id
+                    ? "edit"
+                    : "create",
               {
                 profileId: profile ? entry.id : profileId,
                 id: entry.id,
+                source: entry.chatSource,
+                version: entry.version,
                 kind,
                 date: profile
                   ? undefined
@@ -105,6 +113,22 @@ export default function Editor({
         }}
       >
         {notice}
+        {entry.chatSource && (
+          <div className="notice">
+            <strong>
+              {entry.id
+                ? "Update this existing memory"
+                : "Review a private suggestion"}
+            </strong>
+            <p>{entry.quote}</p>
+            <small>
+              Check every field. Remove anything incorrect or unrelated.{" "}
+              {entry.id
+                ? "Saving replaces this note and removes its previous version from existing shares."
+                : ""}
+            </small>
+          </div>
+        )}
         {kind === "Memory" && (
           <p>
             Review your note before saving. Include only what you want the
@@ -137,7 +161,7 @@ export default function Editor({
         )}
         {!profile && (
           <div className="grid2">
-            {!entry.id && (
+            {!entry.id && !entry.chatSource && (
               <label>
                 Record type
                 <select
@@ -204,6 +228,7 @@ export default function Editor({
         {!profile &&
           !entry.id &&
           !manual &&
+          !entry.chatSource &&
           (kind !== "Taken" || rows.length === 1) && (
             <label>
               Attach original • up to 4 MB
@@ -289,7 +314,7 @@ function RecordFields({ kind, data }: { kind: string; data: Data }) {
             />
           ) : (
             <input
-              required={k === "Name" || k === "Medicine"}
+              required={k === "Name" || (k === "Medicine" && kind !== "Memory")}
               type={
                 ["Birth date", "Follow-up"].includes(k) &&
                 (!data[k] || /^\d{4}-\d\d-\d\d$/.test(data[k]))
