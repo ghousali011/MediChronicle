@@ -11,13 +11,13 @@
 
 ## Validation and deployment
 
-Production build and TypeScript passed. Node reported eight passing tests including the parent integration test and seven subtests. PostgreSQL and application routes were real. The suite passed with real local files and again with simulated R2. Gemini was simulated in both runs. Chromium smoke testing covered sign-up, visit creation, timeline, mobile QR creation and revocation. Admin provisioning and generation of both PDF fixtures succeeded.
+Production build and TypeScript passed. Node reported nine passing tests including the parent integration test and eight subtests. PostgreSQL and application routes were real. Verification and password reset used a local SMTP server. Live provider delivery remains unverified. The suite passed with real local files and again with simulated R2. Gemini was simulated in both runs. Chromium smoke testing covered sign-up, visit creation, timeline, mobile QR creation and revocation. Admin provisioning and generation of both PDF fixtures succeeded.
 
 Local PostgreSQL was exercised using the checked-in SQL directly. The Prisma engine host returned HTTP 403 in this workspace. Prisma Client generation used the JavaScript client and PostgreSQL adapter. Native prisma migrate deploy remains unverified. No Vercel deployment has been performed.
 
 ## External validation and remaining work
 
-- Supply managed PostgreSQL, distinct session and encryption secrets, APP_URL, private R2 credentials, admin-managed Gemini keys and Resend credentials. See README for exact instructions. Test real model capabilities, provider responses, email links and a phone scan against HTTPS.
+- Supply managed PostgreSQL, distinct session and encryption secrets, APP_URL, private R2 credentials, admin-managed Gemini keys and SMTP credentials. See README for exact instructions. Test real model capabilities, provider responses, email links and a phone scan against HTTPS.
 - The MVP groups prescription items and lab values as editable text within records. Individual medication status is entered separately. Normalized observations, automatic links between visits and prescriptions, granular clinician attribution and lab trend charts remain future work.
 - Extraction is request-bound. Interrupted jobs may require manual retry. Add durable processing, lifecycle cleanup for orphaned objects and expired sessions, and reconciliation for concurrent edits or deletion before production.
 - Retrieval ranks up to 40 records by keyword matches and recency. AI output and citations require human review. Shared questions use the same base question rules as patient questions. Prompt checks are limited. Provider cost estimates are omitted without verified pricing. Usage charts cover the latest 500 attempts.

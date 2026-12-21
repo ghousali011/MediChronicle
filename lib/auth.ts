@@ -1,3 +1,4 @@
+import { mailConfig, sendLink } from "./mail";
 import { hash, verify } from "@node-rs/argon2";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -6,7 +7,7 @@ import type { Account } from "@prisma/client";
 const password = z.string().min(12).max(128);
 const encode = (value: unknown) =>
   hash(password.parse(value), { memoryCost: 19456, timeCost: 2 });
-async function issue(account: Account, purpose: string) {
+async function issue(account: Account, purpose: "verify" | "reset" | "login") {
   const value = token(),
     expires = new Date(Date.now() + (purpose === "login" ? 43200000 : 1800000));
   await db.session.create({
@@ -22,26 +23,15 @@ async function issue(account: Account, purpose: string) {
     });
     return;
   }
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + process.env.RESEND_API_KEY,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: process.env.EMAIL_FROM,
-      to: account.email,
-      subject: "MediChronicle • " + purpose,
-      text:
-        "Open within 30 minutes: " +
-        process.env.APP_URL +
-        "/#" +
-        purpose +
-        "=" +
-        value,
-    }),
-  });
-  check(r.ok, "Could not send email. Request a fresh link.", 503);
+  try {
+    await sendLink(account.email, purpose, value);
+  } catch {
+    await db.session.deleteMany({ where: { hash: digest(value) } });
+    throw new Problem(
+      "Could not send email. Check SMTP delivery and request a new link.",
+      503,
+    );
+  }
 }
 export async function current() {
   const raw = (await cookies()).get("mc")?.value;
@@ -53,7 +43,6 @@ export async function current() {
   return session && !session.account.suspended ? session.account : null;
 }
 export async function auth(action: string, b: Record<string, unknown>) {
-  const mail = !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
   if (action === "logout") {
     const jar = await cookies();
     await db.session.deleteMany({
@@ -83,6 +72,7 @@ export async function auth(action: string, b: Record<string, unknown>) {
     ]);
     return { message: "Complete. Please sign in." };
   }
+  const mail = mailConfig();
   const email = z.email().max(254).parse(b.email).toLowerCase();
   await throttle("email" + email, 10);
   let a = await db.account.findUnique({ where: { email } });

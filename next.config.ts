@@ -1,5 +1,5 @@
 export default {
-  serverExternalPackages: ["@node-rs/argon2"],
+  serverExternalPackages: ["@node-rs/argon2", "nodemailer"],
   async headers() {
     return [
       {

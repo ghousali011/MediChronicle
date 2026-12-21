@@ -1,3 +1,4 @@
+import { SMTPServer } from "smtp-server";
 import "dotenv/config";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -52,6 +53,23 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   const local = process.env.TEST_STORAGE !== "r2";
   const root = mkdtempSync(join(tmpdir(), "mc-files-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const inbox = new Map();
+  const smtp = new SMTPServer({
+    disabledCommands: ["AUTH", "STARTTLS"],
+    hideSTARTTLS: true,
+    onData(stream, session, done) {
+      let body = "";
+      stream.on("data", (chunk) => {
+        body += chunk;
+      });
+      stream.on("end", () => {
+        inbox.set(session.envelope.rcptTo[0].address, body);
+        done();
+      });
+    },
+  });
+  await new Promise((resolve) => smtp.listen(0, "127.0.0.1", resolve));
+  t.after(() => smtp.close());
   const env = {
     ...process.env,
     STORAGE_PROVIDER: local ? "local" : "r2",
@@ -61,7 +79,12 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     DATABASE_URL: url.href,
     KEY_SECRET: randomBytes(32).toString("hex"),
     SESSION_SECRET: randomBytes(32).toString("hex"),
-    RESEND_API_KEY: "",
+    SMTP_HOST: "127.0.0.1",
+    SMTP_PORT: String(smtp.server.address().port),
+    SMTP_USER: "",
+    SMTP_PASS: "",
+    SMTP_SECURE: "false",
+    EMAIL_FROM: "sender@example.com",
     R2_ACCOUNT_ID: "test",
     R2_BUCKET: "test",
     R2_ACCESS_KEY_ID: "test",
@@ -100,9 +123,41 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     second = user(),
     staff = user();
   await guest("home", {}, 401);
-  await a("register", first);
-  await b("register", second);
-  await admin("register", staff);
+  function emailToken(email, purpose) {
+    const message = inbox.get(email);
+    const prefix = origin + "/#" + purpose + "=";
+    assert.ok(message?.includes(prefix));
+    const token = message.split(prefix)[1].split(/\s/)[0];
+    assert.equal(token.length, 43);
+    return token;
+  }
+  async function register(client, person) {
+    await client("register", person);
+    await client("login", person, 403);
+    const token = emailToken(person.email, "verify");
+    await client("verify", { token });
+    await client("verify", { token }, 403);
+    await client("login", person);
+  }
+  await t.test(
+    "SMTP verification and one-time reset invalidate existing sessions",
+    async () => {
+      const person = user(),
+        client = session();
+      await register(client, person);
+      await guest("forgot", { email: person.email });
+      const token = emailToken(person.email, "reset"),
+        password = randomUUID();
+      await guest("reset", { token, password });
+      await guest("reset", { token, password }, 403);
+      await client("home", {}, 401);
+      await client("login", person, 401);
+      await client("login", { ...person, password });
+    },
+  );
+  await register(a, first);
+  await register(b, second);
+  await register(admin, staff);
   await sql.query('UPDATE "Account" SET admin=true WHERE email=$1', [
     staff.email,
   ]);
@@ -285,7 +340,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     async () => {
       const person = user(),
         c = session();
-      await c("register", person);
+      await register(c, person);
       const pid = (await c("home")).profiles[0].id;
       const item = await c("create", { ...entry, profileId: pid });
       const { url } = await c("share", {
