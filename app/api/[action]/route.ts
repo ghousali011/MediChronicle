@@ -49,6 +49,8 @@ export async function POST(
         "overview",
         "configure",
         "suspend",
+        "discoverModels",
+        "testKey",
         "addKey",
         "deleteKey",
         "updateKey",

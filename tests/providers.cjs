@@ -12,9 +12,30 @@ global.fetch = async (url, options) => {
   if (!String(url).startsWith("https://generativelanguage.googleapis.com/"))
     return real(url, options);
   if (!options.body)
-    return Response.json({ supportedGenerationMethods: ["generateContent"] });
+    return Response.json({
+      models: [
+        {
+          name: "models/gemini-test",
+          supportedGenerationMethods: ["generateContent"],
+        },
+      ],
+    });
   const key = options.headers["x-goog-api-key"];
   const body = options.body;
+  if (body.includes("Connection check.")) {
+    if (url.includes("gemini-denied:"))
+      return Response.json({ error: { message: key } }, { status: 403 });
+    if (url.includes("gemini-limited:"))
+      return Response.json({}, { status: 429 });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: JSON.stringify({ ok: true }) }] },
+        },
+      ],
+    });
+  }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
   if (body.includes("first question")) preferred = key;

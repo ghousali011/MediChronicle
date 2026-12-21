@@ -354,3 +354,18 @@ dialog::backdrop {
 .auth .logo span span {
   color: #8cf3df;
 }
+.gemini .table-scroll{overflow:auto;max-width:100%}
+.gemini table{width:100%;text-align:left;font-size:14px;border-collapse:collapse}
+.gemini th,.gemini td{padding:13px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.gemini th{font-size:13px;background:#f4f8f9}
+.gemini td small{display:block;margin-top:4px}
+.gemini table button{padding:6px 10px;font-size:13px}
+.gemini .key-input{display:flex;gap:8px}
+.gemini .switch{padding:3px;width:41px;background:#c0cdd1;border-radius:20px;justify-content:flex-start}
+.gemini .switch span{background:white;width:16px;height:16px;border-radius:50%}
+.gemini .switch[aria-checked=true]{background:var(--teal);justify-content:flex-end}
+.gemini input[type=radio]{width:18px;height:18px;accent-color:var(--teal);cursor:pointer}
+.gemini .warn{background:#fff1d3;color:#794307}
+.gemini .key-label{border:0;padding-left:0;color:var(--teal)}
+.gemini .key-label[aria-expanded=true] svg{transform:rotate(90deg)}
+.gemini .panel{min-width:0}

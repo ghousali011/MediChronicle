@@ -1,5 +1,5 @@
-import { db, settings, check, Problem } from "./db";
-import { encrypt, probe, modelName } from "./ai";
+import { throttle, db, settings, check, Problem } from "./db";
+import { discover, encrypt, probe, modelName } from "./ai";
 import { tasks, formats } from "./fields";
 import { z } from "zod";
 const models = z.array(modelName).max(20);
@@ -40,6 +40,11 @@ export async function admin(
           documents: entries.filter((e) => e.bytes).length,
           bytes: entries.reduce((n, e) => n + e.bytes, 0),
         };
+      }),
+      keyStats: await db.usage.groupBy({
+        by: ["key", "outcome"],
+        _count: true,
+        _max: { at: true },
       }),
       keys: await db.apiKey.findMany({ omit: { encrypted: true } }),
       config: await settings(),
@@ -88,30 +93,78 @@ export async function admin(
       }),
       db.session.deleteMany({ where: { owner: id } }),
     ]);
-  } else if (action === "addKey") {
-    const key = z.string().trim().min(20).max(250).parse(b.key);
-    await db.apiKey.create({
-      data: {
-        label: z.string().trim().min(1).max(80).parse(b.label),
-        encrypted: encrypt(key),
-        suffix: key.slice(-4),
-        models: models.parse(b.models),
-        enabled: false,
-      },
-    });
-  } else if (action === "deleteKey" && id)
+  } else if (action === "discoverModels" || action === "testKey") {
+    await throttle("key-test" + actor, 20);
+    const encrypted = id
+      ? (await db.apiKey.findUniqueOrThrow({ where: { id } })).encrypted
+      : encrypt(z.string().trim().min(20).max(250).parse(b.key));
+    if (action === "discoverModels")
+      return { models: await discover(encrypted) };
+    const model = modelName.parse(b.model);
+    await probe(encrypted, model, b.image === true);
+    return {
+      message:
+        model +
+        " passed " +
+        (b.image ? "image and JSON" : "text and JSON") +
+        " generation.",
+    };
+  } else if (action === "deleteKey" && id) {
     await db.apiKey.delete({ where: { id } });
-  else if (action === "updateKey" && id) {
-    const allowed = models.min(1).parse(b.models),
-      enabled = z.boolean().parse(b.enabled);
-    if (enabled || b.test) {
-      const k = await db.apiKey.findUniqueOrThrow({ where: { id } });
-      for (const m of allowed) await probe(k.encrypted, m);
+  } else if (action === "addKey" || (action === "updateKey" && id)) {
+    const previous =
+      action === "updateKey"
+        ? await db.apiKey.findUniqueOrThrow({ where: { id } })
+        : null;
+    const key = previous
+      ? null
+      : z.string().trim().min(20).max(250).parse(b.key);
+    const encrypted = previous?.encrypted ?? encrypt(key!);
+    const label = z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .parse(b.label ?? previous?.label);
+    const enabled = z.boolean().default(false).parse(b.enabled);
+    const allowed = [...new Set(models.min(enabled ? 1 : 0).parse(b.models))];
+    const changed = allowed.filter(
+      (m) => !previous?.enabled || !previous.models.includes(m),
+    );
+    if (b.test === true) {
+      for (const m of allowed) await probe(encrypted, m);
+      return { ok: true };
     }
-    if (!b.test)
+    if (enabled) {
+      const cfg = await settings();
+      for (const m of changed) {
+        try {
+          await probe(
+            encrypted,
+            m,
+            [cfg.mapping.Lab, cfg.mapping.Prescription].includes(m),
+          );
+        } catch (error) {
+          if (error instanceof Problem)
+            throw new Problem(m + " • " + error.message, error.status);
+          throw error;
+        }
+      }
+    }
+    const data = { label, enabled, models: allowed };
+    if (previous)
       await db.apiKey.update({
         where: { id },
-        data: { enabled, models: allowed },
+        data: {
+          ...data,
+          ...(enabled && !previous.enabled
+            ? { error: null, cooldown: null }
+            : {}),
+        },
+      });
+    else
+      await db.apiKey.create({
+        data: { ...data, encrypted, suffix: key!.slice(-4) },
       });
   } else throw new Problem();
   await db.audit.create({ data: { actor, action: action + " " + (id ?? "") } });

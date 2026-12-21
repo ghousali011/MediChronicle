@@ -260,6 +260,36 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   await sql.query('UPDATE "Account" SET admin=true WHERE email=$1', [
     staff.email,
   ]);
+  await t.test(
+    "admin model discovery, generation and redacted test failures",
+    async () => {
+      const key = randomUUID();
+      await guest("testKey", { key, model: "gemini-test" }, 401);
+      await a("discoverModels", { key }, 403);
+      const listing = await admin("discoverModels", { key });
+      assert.deepEqual(listing.models, ["gemini-test"]);
+      const result = await admin("testKey", {
+        key,
+        model: "models/gemini-test",
+        image: true,
+      });
+      assert.match(result.message, /passed image/);
+      for (const [model, code] of [
+        ["gemini-denied", 403],
+        ["gemini-limited", 429],
+      ]) {
+        const error = await admin("testKey", { key, model }, 422);
+        assert.ok(error.error.includes(String(code)));
+        assert.ok(!JSON.stringify(error).includes(key));
+      }
+      await admin(
+        "addKey",
+        { label: "Blocked", key, models: ["gemini-denied"], enabled: true },
+        422,
+      );
+      assert.equal((await admin("overview")).keys.length, 0);
+    },
+  );
   const profileId = (await a("home")).profiles[0].id;
   const other = (await b("home")).profiles[0].id;
   const family = (await a("profile", { data: { Name: "Child" } })).id;

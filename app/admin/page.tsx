@@ -1,4 +1,5 @@
 "use client";
+import Gemini from "./gemini";
 import { useEffect, useState } from "react";
 import {
   BarChart,
@@ -23,7 +24,7 @@ const tabs = [
   "Overview",
   "Users",
   "Gemini API keys",
-  "Models & prompts",
+  "System prompts",
   "AI usage",
   "Upload settings",
   "Audit logs",
@@ -37,11 +38,6 @@ const icons = [
   Settings,
   ShieldCheck,
 ];
-const split = (s: string) =>
-  s
-    .split(",")
-    .map((v) => v.trim())
-    .filter(Boolean);
 export default function Admin() {
   const [data, save] = useState<Data>(),
     [tab, select] = useState(0),
@@ -181,90 +177,7 @@ export default function Admin() {
               ))}
           </>
         )}
-        {tab === 2 && (
-          <>
-            <form
-              className="panel stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const f = e.currentTarget;
-                const b = Object.fromEntries(new FormData(f));
-                act("addKey", { ...b, models: split(String(b.models)) });
-                f.reset();
-              }}
-            >
-              <h3>Add a server key</h3>
-              <label>
-                Label
-                <input required name="label" />
-              </label>
-              <label>
-                API key
-                <input type="password" autoComplete="off" name="key" required />
-              </label>
-              <label>
-                Allowed model IDs, comma separated
-                <input name="models" defaultValue={config.models.join(", ")} />
-              </label>
-              <button className="primary" disabled={busy}>
-                Save disabled key
-              </button>
-            </form>
-            {keys.map((k: Data) => (
-              <form
-                className="panel stack"
-                key={k.id}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  act("updateKey", {
-                    id: k.id,
-                    models: split(String(f.get("models"))),
-                    enabled: f.has("enabled"),
-                    test:
-                      (e.nativeEvent as SubmitEvent).submitter?.id === "test",
-                  });
-                }}
-              >
-                <h3>
-                  {k.label} ••••{k.suffix}
-                </h3>
-                <p>
-                  {k.error || "No current errors"} · Last success{" "}
-                  {k.success ? date(k.success) : "never"} · Cooldown{" "}
-                  {k.cooldown ? date(k.cooldown) : "none"}
-                </p>
-                <label>
-                  Model permissions
-                  <input name="models" defaultValue={k.models.join(", ")} />
-                </label>
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    name="enabled"
-                    defaultChecked={k.enabled}
-                  />
-                  Enabled
-                </label>
-                <div className="row">
-                  <button disabled={busy}>Save permissions</button>
-                  <button disabled={busy} id="test">
-                    Test models
-                  </button>
-                  <button
-                    type="button"
-                    className="danger"
-                    onClick={() =>
-                      confirm("Delete key?") && act("deleteKey", { id: k.id })
-                    }
-                  >
-                    Delete
-                  </button>
-                </div>
-              </form>
-            ))}
-          </>
-        )}
+        {tab === 2 && <Gemini data={data} load={load} />}
         {tab === 3 && (
           <form
             className="stack panel"
@@ -276,32 +189,19 @@ export default function Admin() {
               act("configure", {
                 data: {
                   ...config,
-                  models: split(String(f.get("models"))),
-                  mapping: map("model"),
+
                   prompts: map("prompt"),
                 },
               });
             }}
           >
-            <label>
-              Enabled model IDs, comma separated
-              <input name="models" defaultValue={config.models.join(", ")} />
-            </label>
             <p>
-              Removing a model disables all routes that use it. Safety and
+              Manage task assignments under Gemini API keys. Safety and
               extraction rules remain fixed.
             </p>
             {tasks.map((t) => (
               <div className="stack line" key={t}>
                 <h3>{t}</h3>
-                <label>
-                  Model
-                  <input
-                    required
-                    name={"model" + t}
-                    defaultValue={config.mapping[t]}
-                  />
-                </label>
                 <label>
                   Additional prompt guidance
                   <textarea
@@ -311,7 +211,7 @@ export default function Admin() {
                 </label>
               </div>
             ))}
-            <button className="primary">Save model and prompt settings</button>
+            <button className="primary">Save prompt settings</button>
             <details>
               <summary>Configuration history</summary>
               {data.versions.map((v: Data) => (
