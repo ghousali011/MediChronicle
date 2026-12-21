@@ -14,7 +14,7 @@ global.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
     if (
       !key.startsWith("Bearer gsk_") ||
-      body.model !== "qwen/qwen3.8-27b" ||
+      !["qwen/qwen3.8-27b", "test/alternate"].includes(body.model) ||
       !body.messages[1].content ||
       options.body.includes("private-marker")
     )
@@ -161,6 +161,8 @@ global.fetch = async (url, options) => {
       ],
     });
   }
+  if (body.includes("simulate unavailable"))
+    return Response.json({}, { status: 404 });
   if (body.includes("simulate outage"))
     return Response.json({}, { status: 503 });
   if (body.includes("first question")) preferred = key;

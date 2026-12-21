@@ -638,7 +638,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   );
   await t.test(
     "Summary inherits a ready Chat route and Groq rotates keys after failure",
-    async () => {
+    async (t) => {
       const { config } = await admin("overview");
       const model = "qwen/qwen3.8-27b";
       const summaryLink = await share(["Summary", "Questions"]);
@@ -676,6 +676,45 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         });
         assert.equal(answer.answer, "Groq reply");
         assert.deepEqual(answer.sources, [1]);
+        await t.test(
+          "patient chat switches on a Gemini 404 and uses the configured Groq model",
+          async () => {
+            const groqTarget = "test/alternate";
+            await admin("configure", { data: { ...config, groqTarget } });
+            const reply = await a("ask", {
+              profileId: family,
+              question: "simulate unavailable",
+            });
+            assert.equal(reply.data.answer, "Groq reply");
+            const { usage } = await admin("overview");
+            assert.equal(usage[0].model, groqTarget);
+            assert.equal(usage[1].outcome, "unavailable");
+            assert.equal(usage[0].outcome, "success");
+            await admin("testChat", { provider: "groq" });
+            assert.equal((await admin("overview")).usage[0].model, groqTarget);
+          },
+        );
+        await t.test(
+          "missing legacy Gemini mapping uses Groq and reports cooldown when no key is ready",
+          async () => {
+            await sql.query(
+              `UPDATE "Settings" SET data=data #- '{mapping,Question}'`,
+            );
+            await admin("testChat");
+            assert.equal(
+              (await admin("overview")).usage[0].model,
+              "test/alternate",
+            );
+            await sql.query(
+              `UPDATE "ApiKey" SET cooldown=now()+interval '1 minute' WHERE label IN ('groq1','groq2')`,
+            );
+            const failure = await admin("testChat", {}, 503);
+            assert.match(
+              failure.error,
+              /Groq skipped because all keys are cooling down/,
+            );
+          },
+        );
       } finally {
         await admin("configure", { data: config });
         for (const k of (await admin("overview")).keys.filter((k) =>

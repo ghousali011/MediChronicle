@@ -4,6 +4,12 @@ import { tasks, formats, groqModel } from "./fields";
 import { z } from "zod";
 const models = z.array(modelName);
 const config = z.object({
+  groqTarget: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*(\/[a-zA-Z0-9._:-]+)?$/)
+    .max(128)
+    .default(groqModel),
   limit: z.number().positive().max(4),
   formats: z
     .array(z.enum(formats))
@@ -60,15 +66,22 @@ export async function admin(
   const id = z.string().uuid().optional().parse(b.id);
   if (action === "testChat") {
     await throttle("key-test" + actor, 20);
-    const result = await generate("Question", {
-      question: "What is my recorded blood group?",
-      profile: { "Blood group": "A+" },
-      records: [],
-    });
+    const direct = b.provider === "groq";
+    const result = await generate(
+      "Question",
+      {
+        question: "What is my recorded blood group?",
+        profile: { "Blood group": "A+" },
+        records: [],
+      },
+      undefined,
+      direct,
+    );
     check(typeof result.answer === "string", "Unexpected chat response", 422);
     return {
-      message:
-        "Chat generation succeeded through the active route. See AI usage for the model and key used.",
+      message: direct
+        ? "Groq chat succeeded. See AI usage for the model and key used."
+        : "Chat generation succeeded through the active route. See AI usage for the model and key used.",
     };
   }
   if (action === "configure") {
@@ -122,7 +135,7 @@ export async function admin(
         "Select the Groq fallback model.",
         400,
       );
-      await probeGroq(encrypted);
+      await probeGroq(encrypted, (await settings()).groqTarget ?? groqModel);
       return { message: "Groq text generation succeeded." };
     }
     if (action === "discoverModels")

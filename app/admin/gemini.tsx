@@ -87,10 +87,14 @@ export default function Gemini({
         k.models.includes(m) &&
         (!k.cooldown || Date.parse(k.cooldown) <= now),
     );
+  const groqTarget = config.groqTarget ?? groqModel;
+  const groqKeys = keys.filter((k: Data) => k.models.includes(groqModel));
+  const eligible = available(groqModel).length;
   const blocked = tasks.filter(
     (t) =>
-      !config.models.includes(config.mapping[t]) ||
-      !available(config.mapping[t]).length,
+      !(eligible && ["Question", "Summary", "Specialty"].includes(t)) &&
+      (!config.models.includes(config.mapping[t]) ||
+        !available(config.mapping[t]).length),
   );
   const active = keys.filter((k: Data) => k.enabled).length;
   const target = editing ? { id: editing.id } : { key: secret.trim() };
@@ -208,7 +212,7 @@ export default function Gemini({
               required={!editing}
               list="available-models"
               placeholder="Choose or type a Gemini model"
-              value={model}
+              value={groq ? groqTarget : model}
               onChange={(e) => select(e.target.value)}
             />
           </label>
@@ -230,7 +234,7 @@ export default function Gemini({
           </label>
         </div>
         {editing && groq ? (
-          <small>Groq fallback • {groqModel}</small>
+          <small>Groq fallback • {groqTarget}</small>
         ) : editing ? (
           <div className="stack">
             <div className="spread">
@@ -502,7 +506,9 @@ export default function Gemini({
                         <tr>
                           <td colSpan={6}>
                             <strong>Allowed models</strong>{" "}
-                            {k.models.join(", ") || "None"}
+                            {k.models.includes(groqModel)
+                              ? groqTarget
+                              : k.models.join(", ") || "None"}
                             <p>
                               Last successful request •{" "}
                               {k.success ? date(k.success) : "None yet"}
@@ -530,6 +536,63 @@ export default function Gemini({
           <Route className="icon" />
           <h3>Model routing</h3>
         </div>
+        <form
+          key={groqTarget}
+          className="stack line"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = String(
+              new FormData(e.currentTarget).get("target"),
+            ).trim();
+            save(
+              "configure",
+              { data: { ...config, groqTarget: value } },
+              "Groq model saved. No request was sent.",
+            );
+          }}
+        >
+          <h3>Groq text fallback</h3>
+          <p>
+            {eligible} ready · {groqKeys.filter((k: Data) => !k.enabled).length}{" "}
+            disabled ·{" "}
+            {groqKeys.filter((k: Data) => k.enabled).length - eligible} cooling
+            down
+          </p>
+          <label>
+            Groq model ID
+            <input
+              name="target"
+              required
+              maxLength={128}
+              defaultValue={groqTarget}
+            />
+          </label>
+          <small>
+            Use a chat model ID from your Groq account that supports JSON
+            responses. This setting applies to all Groq keys. Save before
+            testing. The test uses synthetic data and consumes quota.
+          </small>
+          <div className="row">
+            <button disabled={busy}>Save Groq model</button>
+            <button
+              type="button"
+              disabled={busy || !eligible}
+              onClick={() =>
+                run(async () => {
+                  window.scrollTo(0, 0);
+                  try {
+                    const result = await api("testChat", { provider: "groq" });
+                    set(result.message);
+                  } finally {
+                    await load();
+                  }
+                })
+              }
+            >
+              Test Groq route
+            </button>
+          </div>
+        </form>
         <p>
           Choose one model per task. Changes save immediately, even during
           cooldown. Requests need an eligible key to run.
@@ -539,10 +602,11 @@ export default function Gemini({
             <strong>Chat · {config.mapping.Question}</strong>
             <p>
               {!config.models.includes(config.mapping.Question)
-                ? "Model disabled"
+                ? "Gemini model disabled"
                 : available(config.mapping.Question).length +
                   " eligible keys"}{" "}
-              · Test uses synthetic history and consumes quota.
+              · Groq fallback · {eligible} ready · Test uses synthetic history
+              and consumes quota.
             </p>
           </div>
           <button
@@ -564,8 +628,9 @@ export default function Gemini({
         </div>
         {blocked.length > 0 && (
           <div className="notice">
-            Needs attention • {blocked.map((t) => names[t]).join(", ")}. Enable
-            a matching key or choose another model.
+            Gemini routes needing attention •{" "}
+            {blocked.map((t) => names[t]).join(", ")}. Enable a matching key or
+            choose another model.
           </div>
         )}
         <div className="table-scroll">

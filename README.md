@@ -111,3 +111,9 @@ Personal and full-history summaries use Summary. Specialty summaries try Special
 Under **AI provider keys**, select **Groq • text fallback**, enter a label and a Groq key, then save. Repeat for each account. Saving makes no provider calls. Use **Test connection** to verify access to `qwen/qwen3.8-27b` and JSON generation. The test consumes quota.
 
 Enabling a Groq key allows chat and summaries to send the same scoped health context to Groq if Gemini fails. Confirm that your privacy terms and provider agreement allow this before enabling it. Original uploads stay on the Gemini extraction route. Each task prefers its last successful key for that model, skips disabled and cooling keys, and tries up to six keys per provider. Disable all Groq keys to turn fallback off.
+
+### Diagnosing Groq fallback
+
+In **AI provider keys → Model routing → Groq text fallback**, check the ready key count. The default model is `qwen/qwen3.8-27b`. If your account lacks access, enter an available chat model ID supporting JSON object responses and save. This changes the target across the Groq pool without re-entering keys or calling the provider. **Test Groq route** uses synthetic data and consumes quota. It bypasses Gemini and records each attempt in AI usage. **Test chat route** checks the normal Gemini-first path.
+
+For text requests, an invalid or disabled Gemini assignment or a lack of eligible Gemini keys routes directly to ready Groq keys. Gemini timeouts, network failures, server errors and unavailable models switch providers without waiting for every Gemini key to retry. Key-specific errors such as quota exhaustion still allow Gemini key rotation. An answer saying information is unavailable in the medical history is a valid response and does not trigger fallback.

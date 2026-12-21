@@ -94,12 +94,13 @@ export const formats = [
   "image/webp",
   "application/pdf",
 ];
+// Existing keys use this value as their pool identifier even when the target changes.
+export const groqModel = "qwen/qwen3.8-27b";
 export const defaults = {
+  groqTarget: groqModel,
   limit: 4,
   formats,
   models: ["gemini-2.5-flash"],
   mapping: Object.fromEntries(tasks.map((t) => [t, "gemini-2.5-flash"])),
   prompts: Object.fromEntries(tasks.map((t) => [t, ""])),
 };
-
-export const groqModel = "qwen/qwen3.8-27b";

@@ -172,57 +172,75 @@ export async function generate(
   task: string,
   input: unknown,
   file?: { mimeType: string; data: string },
+  directGroq = false,
 ) {
   const cfg = await settings();
-  const primary = cfg.mapping[task];
-  const routes = [primary];
+  const target = cfg.groqTarget ?? groqModel;
+  const routes = [cfg.mapping?.[task]];
   if (!file && (task === "Summary" || task === "Specialty")) {
-    if (task === "Specialty") routes.push(cfg.mapping.Summary);
-    routes.push(cfg.mapping.Question);
+    if (task === "Specialty") routes.push(cfg.mapping?.Summary);
+    routes.push(cfg.mapping?.Question);
   }
-  // Only inherit another Gemini assignment when the configured route has no ready key.
-  const enabled = routes.filter((m) => cfg.models.includes(m));
+  const enabled = routes.flatMap((value) => {
+    const parsed = modelName.safeParse(value);
+    return parsed.success && cfg.models.includes(parsed.data)
+      ? [parsed.data]
+      : [];
+  });
   const pool = await db.apiKey.findMany({
     where: {
-      enabled: true,
       models: { hasSome: file ? enabled : [...enabled, groqModel] },
     },
   });
+  const permittedFor = (m: string) =>
+    pool.filter((k) => k.enabled && k.models.includes(m));
   const ready = (m: string) =>
-    pool.filter(
-      (k) => k.models.includes(m) && (!k.cooldown || +k.cooldown <= Date.now()),
-    );
-  const model = enabled.find((m) => ready(m).length) ?? primary;
+    permittedFor(m).filter((k) => !k.cooldown || +k.cooldown <= Date.now());
+  const fallbackReady = !file && ready(groqModel).length > 0;
+  const model = enabled.find((m) => ready(m).length) ?? enabled[0];
+  if (directGroq && !file) return run(groqModel);
+  if (fallbackReady && (!model || !ready(model).length)) return run(groqModel);
   try {
-    return await run(modelName.parse(model));
+    check(
+      model,
+      "The Gemini model assigned to " +
+        (task === "Question" ? "Chat" : task) +
+        " is disabled or invalid.",
+      503,
+    );
+    return await run(model);
   } catch (error) {
-    if (file || !(error instanceof Problem) || !ready(groqModel).length)
-      throw error;
-    return run(groqModel);
+    if (file || !(error instanceof Problem)) throw error;
+    if (ready(groqModel).length) return run(groqModel);
+    const cause = permittedFor(groqModel).length
+      ? "all keys are cooling down"
+      : pool.some((k) => k.models.includes(groqModel))
+        ? "all keys are disabled"
+        : "no key is configured";
+    throw new Problem(
+      error.message + " Groq skipped because " + cause + ".",
+      error.status,
+    );
   }
   async function run(model: string) {
     const groq = model === groqModel;
     const taskLabel = task === "Question" ? "Chat" : task;
-    const scope = task + "/" + model;
+    const actualModel = groq ? target : model;
+    const scope = task + "/" + actualModel;
+    const provider = groq ? "Groq" : "Gemini";
     check(
-      groq || cfg.models.includes(model),
-      "The model assigned to " +
+      permittedFor(model).length,
+      "No enabled " +
+        provider +
+        " key has permission for the " +
         taskLabel +
-        " is disabled. Check Gemini routing.",
+        " model.",
       503,
     );
-    const permitted = pool.filter((k) => k.models.includes(model));
-    check(
-      permitted.length,
-      "No enabled Gemini key has permission for the " + taskLabel + " model.",
-      503,
-    );
-    const keys = permitted.filter(
-      (k) => !k.cooldown || +k.cooldown <= Date.now(),
-    );
+    const keys = ready(model);
     check(
       keys.length,
-      "Gemini is cooling down after a quota error. Retry in a minute.",
+      provider + " is cooling down after a quota error. Retry in a minute.",
       503,
     );
     let lastFailure = "network";
@@ -255,6 +273,7 @@ export async function generate(
         if (groq) {
           const reply = await groqRequest(
             key,
+            target,
             rules + instruction,
             JSON.stringify({ style: cfg.prompts[task], input }),
           );
@@ -334,7 +353,7 @@ export async function generate(
         db.usage.create({
           data: {
             task,
-            model,
+            model: actualModel,
             key: k.id,
             retry,
             tokens,
@@ -359,6 +378,13 @@ export async function generate(
         }),
       ]);
       if (outcome === "success" && result) return result;
+      // Reserve time for fallback instead of repeating a provider-wide failure on every key.
+      if (
+        !groq &&
+        fallbackReady &&
+        ["timeout", "network", "server", "unavailable"].includes(outcome)
+      )
+        break;
       if (!groq && ["request", "refused", "malformed"].includes(outcome))
         throw new Problem(failures[outcome], 422);
     }
@@ -367,7 +393,7 @@ export async function generate(
         ? "Groq fallback failed (" +
             lastFailure +
             "). Check the key and " +
-            groqModel +
+            target +
             " availability."
         : lastFailure === "decrypt"
           ? "Gemini key configuration requires administrator attention."
@@ -376,7 +402,12 @@ export async function generate(
     );
   }
 }
-async function groqRequest(key: string, instruction: string, content: string) {
+async function groqRequest(
+  key: string,
+  model: string,
+  instruction: string,
+  content: string,
+) {
   const response = await fetch(
     "https://api.groq.com/openai/v1/chat/completions",
     {
@@ -389,7 +420,7 @@ async function groqRequest(key: string, instruction: string, content: string) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: groqModel,
+        model,
         messages: [
           { role: "system", content: instruction },
           { role: "user", content },
@@ -401,6 +432,13 @@ async function groqRequest(key: string, instruction: string, content: string) {
   const body = await response.json().catch(() => null);
   const tokens = body?.usage?.total_tokens ?? 0;
   let outcome = response.ok ? "malformed" : classify(response.status, body);
+  if (
+    !response.ok &&
+    ["model_not_found", "model_decommissioned", "model_not_available"].includes(
+      body?.error?.code,
+    )
+  )
+    outcome = "unavailable";
   let result: z.infer<typeof chatReply> | undefined;
   const choice = body?.choices?.[0];
   if (response.ok && choice?.finish_reason === "stop") {
@@ -411,11 +449,12 @@ async function groqRequest(key: string, instruction: string, content: string) {
   }
   return { tokens, outcome, result };
 }
-export async function probeGroq(encrypted: string) {
+export async function probeGroq(encrypted: string, target: string) {
   let response;
   try {
     response = await groqRequest(
       decrypt(encrypted),
+      target,
       "Return JSON with answer and sources.",
       "Reply with JSON " + JSON.stringify({ answer: "ok", sources: [] }),
     );
@@ -424,7 +463,7 @@ export async function probeGroq(encrypted: string) {
   }
   check(
     response.result,
-    "Groq test failed (" + response.outcome + "). Check access to " + groqModel,
+    "Groq test failed (" + response.outcome + "). Check access to " + target,
     422,
   );
 }
