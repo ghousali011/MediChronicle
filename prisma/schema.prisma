@@ -135,3 +135,11 @@ model ConfigVersion {
   data  Json
   at    DateTime @default(now())
 }
+
+model PendingRegistration {
+  email   String   @id
+  hash    String   @unique
+  expires DateTime
+
+  @@index([expires])
+}

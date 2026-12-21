@@ -1,13 +1,11 @@
 import { useState, useEffect } from "react";
-import { useForm } from "react-hook-form";
+
 import { api, Logo, Trace, useTask, Data } from "./ui";
 import { ArrowRight } from "lucide-react";
 export default function Auth() {
   const [mode, change] = useState("login"),
     [token, save] = useState("");
-  const { register, handleSubmit, reset } = useForm<Data>({
-    shouldUnregister: true,
-  });
+  const [email, setEmail] = useState("");
   const { notice, busy, run, set } = useTask();
   useEffect(() => {
     const [action, value] = location.hash.slice(1).split("=");
@@ -17,11 +15,11 @@ export default function Auth() {
     }
   }, []);
   const title: Data = {
-    register: "Create account",
+    register: "Send verification link",
     login: "Sign in",
     forgot: "Send email link",
     reset: "Reset password",
-    verify: "Verify email",
+    verify: "Finish registration",
   };
   return (
     <div className="auth">
@@ -43,17 +41,21 @@ export default function Auth() {
       <section>
         <form
           className="stack"
-          onSubmit={handleSubmit((data) =>
+          key={mode}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = Object.fromEntries(new FormData(event.currentTarget));
             run(async () => {
               const r = await api(mode, { ...data, token });
               if (r.message) {
                 set(r.message);
                 change("login");
-                reset();
+                setEmail(r.email || String(data.email || ""));
+                save("");
                 history.replaceState(null, "", location.pathname);
               } else location.replace(r.admin ? "/admin" : "/");
-            }),
-          )}
+            });
+          }}
         >
           <div>
             <span className="eyebrow">MediChronicle</span>
@@ -63,35 +65,49 @@ export default function Auth() {
           </div>
           {notice}
           {mode === "register" && (
+            <p>
+              We’ll email a link so you can choose your name and password. No
+              account is created until you finish.
+            </p>
+          )}
+          {mode === "forgot" && (
+            <p>
+              Use this link to set a new password and verify an existing
+              account.
+            </p>
+          )}
+          {mode === "verify" && (
             <label>
               Full name
-              <input required {...register("name")} />
+              <input required name="name" autoComplete="name" maxLength={80} />
             </label>
           )}
-          {!token ||
-          mode === "login" ||
-          mode === "forgot" ||
-          mode === "register" ? (
+          {mode === "login" || mode === "forgot" || mode === "register" ? (
             <label>
               Email address
               <input
                 required
                 type="email"
                 placeholder="you@example.com"
-                {...register("email")}
+                name="email"
+                autoComplete="username"
+                defaultValue={email}
               />
             </label>
           ) : null}
-          {!["forgot", "verify"].includes(mode) && (
+          {!["forgot", "register"].includes(mode) && (
             <label>
               Password
               <input
                 required
                 type="password"
-                minLength={12}
+                minLength={6}
                 maxLength={128}
-                placeholder="At least 12 characters"
-                {...register("password")}
+                placeholder="At least 6 characters"
+                name="password"
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
               />
             </label>
           )}
@@ -104,7 +120,7 @@ export default function Auth() {
               className="border-0"
               onClick={() => change("forgot")}
             >
-              Forgot password or need verification?
+              Password recovery or email verification
             </button>
           )}
           <div className="line spread">
@@ -117,7 +133,8 @@ export default function Auth() {
               type="button"
               onClick={() => {
                 change(mode === "login" ? "register" : "login");
-                reset();
+                save("");
+                history.replaceState(null, "", location.pathname);
                 set("");
               }}
             >

@@ -3,9 +3,9 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { hash } from "@node-rs/argon2";
 import { z } from "zod";
-const email = z.email().parse(process.env.ADMIN_EMAIL).toLowerCase();
+const email = z.email().parse(process.env.ADMIN_EMAIL?.trim()).toLowerCase();
 const password = await hash(
-  z.string().min(14).max(128).parse(process.env.ADMIN_PASSWORD),
+  z.string().min(6).max(128).parse(process.env.ADMIN_PASSWORD),
   { memoryCost: 19456, timeCost: 2 },
 );
 const db = new PrismaClient({

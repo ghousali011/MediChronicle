@@ -49,11 +49,18 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   await sql.query(
     readFileSync("prisma/migrations/001_init/migration.sql", "utf8"),
   );
+  await sql.query(
+    readFileSync(
+      "prisma/migrations/002_pending_registration/migration.sql",
+      "utf8",
+    ),
+  );
   url.searchParams.set("options", "-c search_path=" + schema);
   const local = process.env.TEST_STORAGE !== "r2";
   const root = mkdtempSync(join(tmpdir(), "mc-files-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const inbox = new Map();
+  const rejectAddress = randomUUID() + "@example.com";
   const smtp = new SMTPServer({
     disabledCommands: ["AUTH", "STARTTLS"],
     hideSTARTTLS: true,
@@ -63,6 +70,8 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         body += chunk;
       });
       stream.on("end", () => {
+        if (session.envelope.rcptTo[0].address === rejectAddress)
+          return done(new Error("Simulated rejection"));
         inbox.set(session.envelope.rcptTo[0].address, body);
         done();
       });
@@ -152,14 +161,83 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     assert.equal(token.length, 43);
     return token;
   }
+  async function noAccount(email) {
+    const result = await sql.query('SELECT 1 FROM "Account" WHERE email=$1', [
+      email,
+    ]);
+    assert.equal(result.rowCount, 0);
+  }
   async function register(client, person) {
-    await client("register", person);
-    await client("login", person, 403);
+    await client("register", { email: person.email });
+    await noAccount(person.email);
+    await client("login", person, 401);
     const token = emailToken(person.email, "verify");
-    await client("verify", { token });
+    await client("verify", {
+      token,
+      name: person.name,
+      password: person.password,
+    });
     await client("verify", { token }, 403);
     await client("login", person);
   }
+  await t.test(
+    "delivery failure and expired or superseded links leave no account",
+    async () => {
+      await guest("register", { email: rejectAddress }, 503);
+      await noAccount(rejectAddress);
+      assert.equal(
+        (
+          await sql.query(
+            'SELECT 1 FROM "PendingRegistration" WHERE email=$1',
+            [rejectAddress],
+          )
+        ).rowCount,
+        0,
+      );
+      const person = user();
+      await guest("register", person);
+      const old = emailToken(person.email, "verify");
+      await guest("register", person);
+      await guest("verify", { ...person, token: old }, 403);
+      const token = emailToken(person.email, "verify");
+      await sql.query(
+        'UPDATE "PendingRegistration" SET expires=now() WHERE email=$1',
+        [person.email],
+      );
+      await guest("verify", { ...person, token }, 403);
+      await noAccount(person.email);
+    },
+  );
+  await t.test(
+    "six-character passwords, normalized email, legacy recovery and session invalidation",
+    async () => {
+      const person = { ...user(), password: "Six!42" },
+        client = session();
+      await client("register", {
+        email: " " + person.email.toUpperCase() + " ",
+      });
+      const token = emailToken(person.email, "verify");
+      await client("verify", { ...person, password: "short", token }, 400);
+      await noAccount(person.email);
+      await client("verify", { ...person, token });
+      await client("login", {
+        ...person,
+        email: " " + person.email.toUpperCase() + " ",
+      });
+      const before = await client("home");
+      await sql.query('UPDATE "Account" SET verified=false WHERE email=$1', [
+        person.email,
+      ]);
+      await client("home", {}, 401);
+      await client("login", person, 403);
+      await client("forgot", person);
+      const reset = emailToken(person.email, "reset");
+      await client("reset", { token: reset, password: "short" }, 400);
+      await client("reset", { token: reset, password: "New!42" });
+      await client("login", { ...person, password: "New!42" });
+      assert.deepEqual(await client("home"), before);
+    },
+  );
   await t.test(
     "SMTP verification and one-time reset invalidate existing sessions",
     async () => {
@@ -405,7 +483,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       ).id;
       await admin("suspend", { id, suspended: true });
       await a("home", {}, 401);
-      await a("login", first, 401);
+      await a("login", first, 403);
       await guest("shared", link, 410);
     },
   );

@@ -63,7 +63,7 @@ export async function sendLink(
   const mail = mailConfig();
   check(mail, "Email delivery has not been configured", 503);
   const action =
-    purpose === "verify" ? "Verify your email" : "Reset your password";
+    purpose === "verify" ? "Complete your registration" : "Reset your password";
   const link = appOrigin() + "/#" + purpose + "=" + value;
   await nodemailer.createTransport(mail.options).sendMail({
     from: { name: "MediChronicle", address: mail.from },

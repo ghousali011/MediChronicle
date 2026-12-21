@@ -29,7 +29,7 @@ npx prisma migrate deploy
 npm run dev
 ```
 
-Open the app at the configured origin. Registration creates the primary profile. No database seed or default user is required. Manual records and QR links work without AI, email or storage credentials. For cross-device QR testing use a reachable HTTPS deployment.
+Open the app at the configured origin. Configure SMTP before registration. Completing the email link creates the account and primary profile. No database seed or default user is required. Manual records and QR links work without AI or object storage credentials after verification. For cross-device QR testing use a reachable HTTPS deployment.
 
 ## Local uploads
 
@@ -48,12 +48,12 @@ For Vercel set STORAGE_PROVIDER=r2 and configure R2. An unset provider retains t
 
 ## Provision services
 
-- **First administrator** — Set ADMIN_EMAIL to an unused address and ADMIN_PASSWORD to a unique password of at least 14 characters in a trusted local shell or ignored .env file. Run `npm run admin` against the target database. Remove both bootstrap variables afterward. The script only creates new accounts. Sign in through the regular form to reach /admin.
+- **First administrator** — Set ADMIN_EMAIL to an unused address and ADMIN_PASSWORD to a long, unique password (six characters minimum) in a trusted local shell or ignored .env file. Run `npm run admin` against the target database. Remove both bootstrap variables afterward. The script only creates new accounts. Sign in through the regular form to reach /admin.
 - **Gemini** — In Models & prompts, enter available Gemini model IDs and assign each task. The initial Flash ID is a configurable suggestion. In Gemini API keys, add a label, key and allowed models. Test the models, check Enabled and save. Repeat for fallback. The server probes generateContent availability. Confirm image, PDF and JSON support using the demo files. Keys are AES-256-GCM encrypted in PostgreSQL. The global router prefers a successful key per model and task, randomly chooses alternatives and limits requests to six attempts. Quota cooldown is one minute. Monitor usage and failures in AI usage.
 - **Cloudflare R2** — Create a private bucket with public access and custom domains disabled. Generate a bucket-scoped object read/write token with delete capability. Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from the S3 credentials. Only the server accesses objects. The app checks MIME and leading bytes, accepts PDF, PNG, JPEG and WebP by default and caps uploads at 4 decimal MB.
 - **Email** — Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS and EMAIL_FROM. Use a provider-approved sender address without a display name. Port 587 requires STARTTLS with SMTP_SECURE=false. Port 465 uses implicit TLS with SMTP_SECURE=true. For Gmail use smtp.gmail.com, your full email address and a Google app password if your account supports it. Quote passwords with special characters in .env. Restart Next.js after edits. Keep credentials server-side.
-- **Local email testing** — An unauthenticated loopback mail catcher such as Mailpit can use SMTP_HOST=127.0.0.1, SMTP_PORT=1025, SMTP_SECURE=false, EMAIL_FROM=sender@example.com and blank credentials. Leave SMTP_HOST, SMTP_USER, SMTP_PASS and EMAIL_FROM all empty to disable email verification and password recovery for local development. Configure all fields before deployment.
-- **Account verification** — With mail enabled, new accounts require email verification. Verification and password reset links expire after 30 minutes. Use the forgot password form if verification delivery failed or if a local account predates email verification. Completing a reset verifies email ownership and ends existing sessions.
+- **Local email testing** — An unauthenticated loopback mail catcher such as Mailpit can use SMTP_HOST=127.0.0.1, SMTP_PORT=1025, SMTP_SECURE=false, EMAIL_FROM=sender@example.com and blank credentials. Without SMTP, registration and recovery are unavailable. Verified users can still sign in.
+- **Account verification** — Enter the email first. Follow the latest verification link within 30 minutes, then enter a name and password (6–128 characters). Only this final step creates an account and primary profile. Retry registration to replace a lost link. For an existing unverified account, choose **Password recovery or email verification** and set a new password through the reset email. This preserves existing records and ends previous sessions. Reset links also expire after 30 minutes.
 - **Database** — Use TLS, encrypted storage and backups on the managed service. Use a pooled runtime URL where appropriate and a direct migration URL for the migration command. No separate queue is used. Extraction runs in an explicit request with saved status.
 
 ## Validation
@@ -66,6 +66,10 @@ npm run demo
 ```
 
 Tests start the built server on loopback port 3137, create a unique schema in TEST_DATABASE_URL, run the migration SQL, exercise actual HTTP routes and remove that schema. Tests use temporary local files and intercept Google requests. Set TEST_STORAGE=r2 to run the same suite with simulated S3 storage. Use an isolated local test database with schema creation permissions. The demo command writes two synthetic PDFs under demo/.
+
+## Upgrading registration
+
+Run `npx prisma migrate deploy` with DATABASE_URL pointing at the intended database before using the new registration flow. Migration 002_pending_registration adds a table for pending email addresses, hashed tokens and expiry times. Existing accounts and records are preserved. Previous unverified users need the recovery flow above. Previously issued signup links should be replaced.
 
 ## Vercel deployment
 

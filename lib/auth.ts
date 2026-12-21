@@ -5,10 +5,10 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { check, db, token, digest, Problem, throttle } from "./db";
 import type { Account } from "@prisma/client";
-const password = z.string().min(12).max(128);
+const password = z.string().min(6).max(128);
 const encode = (value: unknown) =>
   hash(password.parse(value), { memoryCost: 19456, timeCost: 2 });
-async function issue(account: Account, purpose: "verify" | "reset" | "login") {
+async function issue(account: Account, purpose: "reset" | "login") {
   const value = token(),
     expires = new Date(Date.now() + (purpose === "login" ? 43200000 : 1800000));
   await db.session.create({
@@ -41,8 +41,69 @@ export async function current() {
     where: { hash: digest(raw), purpose: "login", expires: { gt: new Date() } },
     include: { account: true },
   });
-  return session && !session.account.suspended ? session.account : null;
+  return session?.account.verified && !session.account.suspended
+    ? session.account
+    : null;
 }
+
+const expired =
+  "Invalid or expired link. Request a new email and use the latest link.";
+async function beginRegistration(email: string) {
+  const value = token();
+  const pending = {
+    hash: digest(value),
+    expires: new Date(Date.now() + 1800000),
+  };
+  await db.pendingRegistration.deleteMany({
+    where: { expires: { lte: new Date() } },
+  });
+  await db.pendingRegistration.upsert({
+    where: { email },
+    create: { email, ...pending },
+    update: pending,
+  });
+  try {
+    await sendLink(email, "verify", value);
+  } catch {
+    await db.pendingRegistration.deleteMany({ where: { hash: pending.hash } });
+    throw new Problem(
+      "Could not send verification email. Please try registering again.",
+      503,
+    );
+  }
+}
+
+async function finishRegistration(b: Record<string, unknown>) {
+  const hash = digest(z.string().length(43).parse(b.token));
+  const pending = await db.pendingRegistration.findUnique({
+    where: { hash, expires: { gt: new Date() } },
+  });
+  check(pending, expired);
+  const name = z.string().trim().min(1).max(80).parse(b.name);
+  const encoded = await encode(b.password);
+  await db.$transaction(async (tx) => {
+    const used = await tx.pendingRegistration.deleteMany({
+      where: { hash, expires: { gt: new Date() } },
+    });
+    check(used.count === 1, expired);
+    const account = await tx.account.create({
+      data: {
+        email: pending.email,
+        name,
+        password: encoded,
+        verified: true,
+        profiles: { create: { data: { Name: name, Relationship: "Self" } } },
+      },
+    });
+    await tx.audit.create({ data: { actor: account.id, action: "register" } });
+  });
+  return {
+    message:
+      "Email verified. Your account is ready. Sign in with your new password.",
+    email: pending.email,
+  };
+}
+
 export async function auth(action: string, b: Record<string, unknown>) {
   if (action === "logout") {
     const jar = await cookies();
@@ -52,61 +113,69 @@ export async function auth(action: string, b: Record<string, unknown>) {
     jar.delete("mc");
     return { ok: true };
   }
-  if (action === "reset" || action === "verify") {
-    const where = {
-      hash: digest(z.string().length(43).parse(b.token)),
-      purpose: action,
-      expires: { gt: new Date() },
-    };
+  if (action === "verify") return finishRegistration(b);
+  if (action === "reset") {
+    const hash = digest(z.string().length(43).parse(b.token));
+    const where = { hash, purpose: "reset", expires: { gt: new Date() } };
     const s = await db.session.findFirst({ where });
-    check(s, "Invalid or expired link");
-    await db.$transaction([
-      db.session.delete({ where }),
-      db.account.update({
+    check(s, expired);
+    const encoded = await encode(b.password);
+    await db.$transaction(async (tx) => {
+      const used = await tx.session.deleteMany({
+        where: { ...where, expires: { gt: new Date() } },
+      });
+      check(used.count === 1, expired);
+      await tx.account.update({
         where: { id: s.owner },
-        data:
-          action === "verify"
-            ? { verified: true }
-            : { password: await encode(b.password), verified: true },
-      }),
-      db.session.deleteMany({ where: { owner: s.owner } }),
-    ]);
-    return { message: "Complete. Please sign in." };
-  }
-  const mail = mailConfig();
-  const email = z.email().max(254).parse(b.email).toLowerCase();
-  await throttle("email" + email, 10);
-  let a = await db.account.findUnique({ where: { email } });
-  if (action === "forgot") {
-    check(mail, "Email delivery has not been configured", 503);
-    if (a && !a.suspended) await issue(a, "reset");
-    return { message: "If registered, check your email." };
-  }
-  if (action === "register") {
-    check(!a, "Try signing in or requesting an email link", 409);
-    const name = z.string().trim().min(1).max(80).parse(b.name);
-    a = await db.account.create({
-      data: {
-        email,
-        name,
-        password: await encode(b.password),
-        verified: false,
-        profiles: { create: { data: { Name: name, Relationship: "Self" } } },
-      },
+        data: { password: encoded, verified: true },
+      });
+      await tx.session.deleteMany({ where: { owner: s.owner } });
     });
-    if (mail) {
-      await issue(a, "verify");
-      return { message: "Check your email to verify your account." };
-    }
-  } else
+    return { message: "Email verified and password updated. Please sign in." };
+  }
+  const email = z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email().max(254))
+    .parse(b.email);
+  await throttle("email" + email, 10);
+  const a = await db.account.findUnique({ where: { email } });
+  if (action === "forgot" || action === "register") {
     check(
-      a &&
-        !a.suspended &&
-        (await verify(a.password, password.parse(b.password))),
-      "Invalid credentials or inactive account",
-      401,
+      mailConfig(),
+      "Email delivery has not been configured. Contact the administrator.",
+      503,
     );
-  check(!mail || a.verified, "Verify your email first");
+    if (action === "register") {
+      check(
+        !a,
+        "This email already has an account. Sign in or use password recovery to verify it.",
+        409,
+      );
+      await beginRegistration(email);
+      return {
+        message:
+          "Check your inbox to finish registration within 30 minutes. Only the latest link works.",
+      };
+    }
+    if (a && !a.suspended) await issue(a, "reset");
+    return {
+      message: "If registered, check your email for a password reset link.",
+    };
+  }
+  const supplied = password.parse(b.password);
+  check(
+    a && (await verify(a.password, supplied)),
+    "Incorrect email or password. If you just registered, finish the email link first.",
+    401,
+  );
+  check(!a.suspended, "Account suspended. Contact the administrator.", 403);
+  check(
+    a.verified,
+    "Email verification required. Choose password recovery to verify your existing account.",
+    403,
+  );
   await db.account.update({ where: { id: a.id }, data: { login: new Date() } });
   await issue(a, "login");
   await db.audit.create({ data: { actor: a.id, action } });
