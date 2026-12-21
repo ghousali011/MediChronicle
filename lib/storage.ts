@@ -5,6 +5,78 @@ import {
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 import { check, settings } from "./db";
+import {
+  mkdir,
+  readFile,
+  writeFile,
+  unlink,
+  lstat,
+  realpath,
+} from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+
+type DocumentRef = { id: string; kind: string; mime: string | null };
+
+function local() {
+  const provider = process.env.STORAGE_PROVIDER || "r2";
+  check(
+    provider === "local" || provider === "r2",
+    "Unknown storage provider",
+    503,
+  );
+  check(
+    provider !== "local" || !process.env.VERCEL,
+    "Vercel requires R2 storage",
+    503,
+  );
+  return provider === "local";
+}
+
+async function localPath({ id, kind, mime }: DocumentRef, create = false) {
+  const root = path.resolve(process.env.LOCAL_UPLOAD_DIR || "uploads");
+  const folder =
+    kind === "Prescription"
+      ? "prescriptions"
+      : kind === "Lab"
+        ? "lab-reports"
+        : "documents";
+  const dir = path.join(root, folder);
+  const ext = new Map([
+    ["application/pdf", "pdf"],
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+  ]).get(mime ?? "");
+  check(
+    z.uuid().safeParse(id).success && ext,
+    "Invalid stored file reference",
+    500,
+  );
+  // Only the ignored uploads directory is safe inside the checkout.
+  function privateRoot(value: string) {
+    const relative = path.relative(process.cwd(), value);
+    check(
+      relative === "uploads" ||
+        relative.startsWith(".." + path.sep) ||
+        path.isAbsolute(relative),
+      "Choose ./uploads or a private folder outside this project",
+      503,
+    );
+  }
+  privateRoot(root);
+  if (create) await mkdir(root, { recursive: true, mode: 0o700 });
+  privateRoot(await realpath(root));
+  check(!(await lstat(root)).isSymbolicLink(), "Invalid upload directory", 503);
+  if (create) await mkdir(dir, { recursive: true, mode: 0o700 });
+  check(
+    !(await lstat(dir)).isSymbolicLink(),
+    "Invalid document directory",
+    503,
+  );
+  return path.join(dir, id + "." + ext);
+}
+
 function client() {
   const {
     R2_ACCOUNT_ID: id,
@@ -27,7 +99,7 @@ const object = (id: string) => ({
   Bucket: process.env.R2_BUCKET,
   Key: "records/" + id,
 });
-export async function upload(id: string, file: File) {
+export async function upload(id: string, kind: string, file: File) {
   const cfg = await settings();
   check(
     file.size > 0 && file.size <= cfg.limit * 1000000,
@@ -51,16 +123,36 @@ export async function upload(id: string, file: File) {
     "Unsupported file or signature",
     400,
   );
+  if (local()) {
+    await writeFile(await localPath({ id, kind, mime }, true), b, {
+      flag: "wx",
+      mode: 0o600,
+    });
+    return mime;
+  }
   await client().send(
     new PutObjectCommand({ ...object(id), Body: b, ContentType: mime }),
   );
   return mime;
 }
-export async function read(id: string) {
+export async function read(doc: DocumentRef) {
+  if (local()) {
+    const file = await localPath(doc);
+    check((await lstat(file)).isFile(), "Invalid stored file", 404);
+    return readFile(file);
+  }
+  const { id } = doc;
   return (
     await client().send(new GetObjectCommand(object(id)))
   ).Body!.transformToByteArray();
 }
-export async function remove(id: string) {
+export async function remove(doc: DocumentRef) {
+  if (local()) {
+    const file = await localPath(doc);
+    return unlink(file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+  }
+  const { id } = doc;
   await client().send(new DeleteObjectCommand(object(id)));
 }

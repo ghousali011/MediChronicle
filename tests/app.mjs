@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { Client } from "pg";
 import { setTimeout as delay } from "node:timers/promises";
 const origin = "http://127.0.0.1:3137";
@@ -47,8 +49,13 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     readFileSync("prisma/migrations/001_init/migration.sql", "utf8"),
   );
   url.searchParams.set("options", "-c search_path=" + schema);
+  const local = process.env.TEST_STORAGE !== "r2";
+  const root = mkdtempSync(join(tmpdir(), "mc-files-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = {
     ...process.env,
+    STORAGE_PROVIDER: local ? "local" : "r2",
+    LOCAL_UPLOAD_DIR: join(root, "uploads"),
     DB_SCHEMA: schema,
     APP_URL: origin,
     DATABASE_URL: url.href,
@@ -207,6 +214,11 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         200,
         new File([pdf], "test.pdf", { type: "application/pdf" }),
       );
+      const path = join(root, "uploads", "lab-reports", id + ".pdf");
+      if (local) assert.equal(readFileSync(path, "utf8"), pdf);
+      await b("file", { profileId: other, id }, 403);
+      await admin("file", { profileId, id }, 403);
+      await guest("file", { profileId, id }, 401);
       const draft = await a("extract", { profileId, id });
       assert.equal(draft.status, "unverified");
       assert.equal(draft.verifiedAt, null);
@@ -228,6 +240,27 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       });
       await guest("sharedFile", { ...allowed, ref }, 410);
       await guest("shared", allowed, 410);
+      await a("delete", { profileId, id });
+      assert.equal(existsSync(path), false);
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      for (const [kind, folder] of [
+        ["Prescription", "prescriptions"],
+        ["Document", "documents"],
+      ]) {
+        const img = await a(
+          "create",
+          { ...record, kind, data: {} },
+          200,
+          new File([png], "../../private.png", { type: "image/png" }),
+        );
+        const dest = join(root, "uploads", folder, img.id + ".png");
+        if (local) assert.deepEqual(readFileSync(dest), png);
+        await a("delete", { profileId, id: img.id });
+        assert.equal(existsSync(dest), false);
+      }
     },
   );
 

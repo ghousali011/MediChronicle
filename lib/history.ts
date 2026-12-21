@@ -126,7 +126,7 @@ export async function shared(action: string, b: Body) {
   if (action === "sharedFile") {
     const e = records.find((r) => digest(hash + r.version) === b.ref);
     check(has("Originals") && e?.mime);
-    result = fileResponse(e, await read(e.id));
+    result = fileResponse(e, await read(e));
   } else {
     check(b.summary ? has("Summary") : has("Questions"));
     await throttle("ai" + hash, 5);
@@ -222,7 +222,7 @@ export async function patient(
     for (const e of await db.entry.findMany({
       where: { ...filter, mime: { not: null } },
     }))
-      await remove(e.id);
+      await remove(e);
     if (all) await db.account.delete({ where: { id: owner } });
     else await db.profile.delete({ where });
     return { ok: true };
@@ -289,7 +289,7 @@ export async function patient(
       )
         ? { Notes: "Uploaded " + kind }
         : validate(kind, b.data);
-    const mime = file ? await upload(id, file) : null;
+    const mime = file ? await upload(id, kind, file) : null;
     try {
       return await db.entry.create({
         data: {
@@ -307,7 +307,7 @@ export async function patient(
         },
       });
     } catch (err) {
-      if (mime) await remove(id);
+      if (mime) await remove({ id, kind, mime });
       throw err;
     }
   }
@@ -315,12 +315,12 @@ export async function patient(
   check(e);
   const target = { id: e.id, profileId, version: e.version };
   if (action === "delete") {
-    if (e.mime) await remove(e.id);
+    if (e.mime) await remove(e);
     await db.entry.delete({ where: target });
     return { ok: true };
   }
   check(kinds.includes(e.kind));
-  if (action === "file" && e.mime) return fileResponse(e, await read(e.id));
+  if (action === "file" && e.mime) return fileResponse(e, await read(e));
   if (
     action === "extract" &&
     e.mime &&
@@ -343,7 +343,7 @@ export async function patient(
         {},
         {
           mimeType: e.mime,
-          data: Buffer.from(await read(e.id)).toString("base64"),
+          data: Buffer.from(await read(e)).toString("base64"),
         },
       );
       return await db.entry.update({

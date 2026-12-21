@@ -14,6 +14,13 @@ openssl rand -hex 32
 openssl rand -hex 32
 ```
 
+In Windows Command Prompt, use the following commands instead. Skip the copy if you already have a .env file.
+
+```cmd
+if not exist .env copy .env.example .env
+node -e "const crypto=require('node:crypto'); for(let i=0;i<2;i++) console.log(crypto.randomBytes(32).toString('hex'))"
+```
+
 Put the two separate outputs in SESSION_SECRET and KEY_SECRET in the ignored .env file. Keep them stable and backed up. Changing SESSION_SECRET invalidates sessions and links. Losing KEY_SECRET makes saved Gemini keys unreadable. Set DATABASE_URL and TEST_DATABASE_URL to the respective connection strings. Set APP_URL to the exact browser origin without a trailing slash. Use http://localhost:3000 locally and HTTPS in deployment.
 
 ```sh
@@ -23,6 +30,21 @@ npm run dev
 ```
 
 Open the app at the configured origin. Registration creates the primary profile. No database seed or default user is required. Manual records and QR links work without AI, email or storage credentials. For cross-device QR testing use a reachable HTTPS deployment.
+
+## Local uploads
+
+New copies of .env.example select local storage. For an existing .env, add these two lines and restart Next.js.
+
+```dotenv
+STORAGE_PROVIDER=local
+LOCAL_UPLOAD_DIR=./uploads
+```
+
+Attach a JPEG, PNG, WebP or PDF to a record. Leave Gemini extraction unchecked for offline storage testing. The server creates uploads/prescriptions, uploads/lab-reports and uploads/documents as needed. Files use random record IDs. PostgreSQL still holds metadata, ownership and sharing permissions. Download originals from the timeline. Deleting a record removes its file.
+
+The uploads folder is ignored by Git. Keep it private and use synthetic data. Local files are ordinary files on disk, so use OS access controls and disk encryption. You can choose a private directory outside the checkout instead. Back up the database and files together.
+
+For Vercel set STORAGE_PROVIDER=r2 and configure R2. An unset provider retains the existing R2 behavior. Switching providers or directories does not migrate files. Use separate databases for local and deployed environments.
 
 ## Provision services
 
@@ -41,7 +63,7 @@ npm test
 npm run demo
 ```
 
-Tests start the built server on loopback port 3137, create a unique schema in TEST_DATABASE_URL, run the migration SQL, exercise actual HTTP routes and remove that schema. The test process alone intercepts Google and S3 requests. Use an isolated local test database with schema creation permissions. The demo command writes two synthetic PDFs under demo/.
+Tests start the built server on loopback port 3137, create a unique schema in TEST_DATABASE_URL, run the migration SQL, exercise actual HTTP routes and remove that schema. Tests use temporary local files and intercept Google requests. Set TEST_STORAGE=r2 to run the same suite with simulated S3 storage. Use an isolated local test database with schema creation permissions. The demo command writes two synthetic PDFs under demo/.
 
 ## Vercel deployment
 
