@@ -208,6 +208,13 @@ main,
   position: relative;
   overflow: hidden;
 }
+:where(.hero) button {
+  color: var(--ink);
+}
+.hero button:focus-visible {
+  outline: 3px solid #a5e1d7;
+  outline-offset: 3px;
+}
 .hero p,
 .hero .eyebrow {
   color: #a5e1d7;
