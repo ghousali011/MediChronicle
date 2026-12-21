@@ -11,6 +11,8 @@ let preferred;
 global.fetch = async (url, options) => {
   if (!String(url).startsWith("https://generativelanguage.googleapis.com/"))
     return real(url, options);
+  if (process.env.TEST_CALL_LOG)
+    require("node:fs").appendFileSync(process.env.TEST_CALL_LOG, "call\n");
   if (!options.body)
     return Response.json({
       models: [

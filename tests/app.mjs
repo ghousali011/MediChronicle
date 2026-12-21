@@ -79,7 +79,9 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   });
   await new Promise((resolve) => smtp.listen(0, "127.0.0.1", resolve));
   t.after(() => smtp.close());
+  const callLog = join(root, "gemini-calls");
   const env = {
+    TEST_CALL_LOG: callLog,
     ...process.env,
     STORAGE_PROVIDER: local ? "local" : "r2",
     LOCAL_UPLOAD_DIR: join(root, "uploads"),
@@ -282,12 +284,54 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         assert.ok(error.error.includes(String(code)));
         assert.ok(!JSON.stringify(error).includes(key));
       }
-      await admin(
-        "addKey",
-        { label: "Blocked", key, models: ["gemini-denied"], enabled: true },
-        422,
+    },
+  );
+  await t.test(
+    "saving key permissions and routing makes zero Gemini calls even during cooldown",
+    async () => {
+      const calls = () =>
+        readFileSync(callLog, "utf8").trim().split("\n").length;
+      const before = calls();
+      const key = randomUUID();
+      await admin("addKey", {
+        label: "Offline",
+        key,
+        models: ["gemini-denied"],
+        enabled: true,
+      });
+      const { keys, config } = await admin("overview");
+      const id = keys[0].id;
+      const models = [
+        "gemini-denied",
+        "gemini-limited",
+        ...Array.from({ length: 21 }, (_, i) => "gemini-example-" + i),
+      ];
+      await admin("updateKey", { id, models, enabled: true });
+      await admin("updateKey", { id, models, enabled: false });
+      await sql.query('UPDATE "ApiKey" SET cooldown=$1 WHERE id=$2', [
+        new Date(Date.now() + 60000),
+        id,
+      ]);
+      await admin("updateKey", { id, models, enabled: true });
+      const saved = (await admin("overview")).keys[0];
+      assert.deepEqual(saved.models, models);
+      assert.ok(saved.enabled && Date.parse(saved.cooldown) > Date.now());
+      await admin("configure", {
+        data: {
+          ...config,
+          models: [...config.models, ...models],
+          mapping: { ...config.mapping, Question: "gemini-limited" },
+        },
+      });
+      assert.equal(
+        (await admin("overview")).config.mapping.Question,
+        "gemini-limited",
       );
-      assert.equal((await admin("overview")).keys.length, 0);
+      await admin("configure", { data: config });
+      assert.equal(calls(), before);
+      await admin("testKey", { id, model: "gemini-limited" }, 422);
+      assert.equal(calls(), before + 1);
+      await admin("deleteKey", { id });
     },
   );
   const profileId = (await a("home")).profiles[0].id;

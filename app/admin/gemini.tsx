@@ -178,7 +178,7 @@ export default function Gemini({
           <label>
             Model ID
             <input
-              required
+              required={!editing}
               list="available-models"
               placeholder="Choose or type a Gemini model"
               value={model}
@@ -289,8 +289,8 @@ export default function Gemini({
           </label>
         )}
         <small>
-          Testing and enabling use synthetic input and may consume quota. A test
-          alone does not save changes.
+          Saving and enabling make no Gemini requests. Test connection is
+          optional and uses quota for the selected model.
         </small>
         <div className="spread">
           <button
@@ -490,8 +490,8 @@ export default function Gemini({
           <h3>Model routing</h3>
         </div>
         <p>
-          Choose one model per task. Changes save immediately. Key selection
-          stays automatic.
+          Choose one model per task. Changes save immediately, even during
+          cooldown. Requests need an eligible key to run.
         </p>
         {blocked.length > 0 && (
           <div className="notice">
@@ -556,7 +556,7 @@ export default function Gemini({
                           type="radio"
                           name={t}
                           aria-label={names[t] + " on " + m}
-                          disabled={busy || !count}
+                          disabled={busy}
                           checked={config.mapping[t] === m}
                           onChange={() => route(m, [t])}
                         />
@@ -564,7 +564,7 @@ export default function Gemini({
                     ))}
                     <td>
                       <button
-                        disabled={busy || !count}
+                        disabled={busy}
                         onClick={() => {
                           if (
                             confirm(

@@ -2,7 +2,7 @@ import { throttle, db, settings, check, Problem } from "./db";
 import { discover, encrypt, probe, modelName } from "./ai";
 import { tasks, formats } from "./fields";
 import { z } from "zod";
-const models = z.array(modelName).max(20);
+const models = z.array(modelName);
 const config = z.object({
   limit: z.number().positive().max(4),
   formats: z
@@ -128,39 +128,13 @@ export async function admin(
       .parse(b.label ?? previous?.label);
     const enabled = z.boolean().default(false).parse(b.enabled);
     const allowed = [...new Set(models.min(enabled ? 1 : 0).parse(b.models))];
-    const changed = allowed.filter(
-      (m) => !previous?.enabled || !previous.models.includes(m),
-    );
-    if (b.test === true) {
-      for (const m of allowed) await probe(encrypted, m);
-      return { ok: true };
-    }
-    if (enabled) {
-      const cfg = await settings();
-      for (const m of changed) {
-        try {
-          await probe(
-            encrypted,
-            m,
-            [cfg.mapping.Lab, cfg.mapping.Prescription].includes(m),
-          );
-        } catch (error) {
-          if (error instanceof Problem)
-            throw new Problem(m + " • " + error.message, error.status);
-          throw error;
-        }
-      }
-    }
+    // Saving permissions is independent of live model availability and quota.
+    check(b.test !== true, "Use Test connection to test a single model.", 400);
     const data = { label, enabled, models: allowed };
     if (previous)
       await db.apiKey.update({
         where: { id },
-        data: {
-          ...data,
-          ...(enabled && !previous.enabled
-            ? { error: null, cooldown: null }
-            : {}),
-        },
+        data,
       });
     else
       await db.apiKey.create({
