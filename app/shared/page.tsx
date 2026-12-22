@@ -1,4 +1,6 @@
 "use client";
+import { RecordActivity } from "../activity";
+import { LabTrends } from "../structured";
 import { matchesHistory, earlierQuestions } from "../../lib/companion";
 import { ContextInfo } from "../context-info";
 import { useEffect, useRef, useState } from "react";
@@ -162,57 +164,6 @@ const icons: Record<string, typeof Files> = {
   Allergy: TriangleAlert,
   Symptom: Activity,
 };
-function ActivityChart({ records }: { records: Data[] }) {
-  const counts = new Map<string, number>();
-  for (const e of records) {
-    const date = day(e);
-    counts.set(date, (counts.get(date) || 0) + 1);
-  }
-  const points = Array.from(counts).slice(0, 6).reverse();
-  const max = Math.max(...points.map(([, n]) => n));
-  const coords = points.map(([, n], i) => [
-    points.length === 1 ? 180 : 32 + (i * 296) / (points.length - 1),
-    115 - (85 * n) / max,
-  ]);
-  return (
-    <section className="panel">
-      <h3>
-        <Activity />
-        Record activity
-      </h3>
-      <small>
-        Shared records per date · {points[0][0]}
-        {points.length > 1 && " to " + points.at(-1)![0]}
-      </small>
-      <svg
-        viewBox="0 0 360 148"
-        role="img"
-        aria-label={points.map(([d, n]) => d + " — " + n).join(", ")}
-      >
-        {[30, 72, 115].map((y) => (
-          <path key={y} d={`M12 ${y}H348`} stroke="#dce7eb" />
-        ))}
-        <polyline
-          points={coords.join(" ")}
-          fill="none"
-          stroke="#009c89"
-          strokeWidth="3"
-        />
-        {coords.map(([x, y], i) => (
-          <g key={i} textAnchor="middle" fontSize="12" fill="currentColor">
-            <circle cx={x} cy={y} r="5" fill="#009c89" />
-            <text x={x} y={y - 11}>
-              {points[i][1]}
-            </text>
-            <text x={x} y="136">
-              {points[i][0].slice(5)}
-            </text>
-          </g>
-        ))}
-      </svg>
-    </section>
-  );
-}
 function Portal({ view, seconds }: { view: Data; seconds: number }) {
   const { data, token, snapshot } = view,
     records: Data[] = view.records;
@@ -577,7 +528,9 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
                 )}
               </div>
               <div className="stack">
-                {records.length > 0 && <ActivityChart records={records} />}
+                {records.length > 0 && (
+                  <RecordActivity records={records} show={show} />
+                )}
                 {(sections.length > 0 ||
                   has("Summary") ||
                   has("Questions")) && (
@@ -653,6 +606,7 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
                 </select>
               </label>
             </div>
+            {tab === "Lab" && <LabTrends records={filtered} show={show} />}
             <div>
               {filtered.length ? (
                 rows(filtered)

@@ -1,4 +1,5 @@
 "use client";
+import { RecordActivity } from "./activity";
 import { matchesHistory } from "../lib/companion";
 import { useEffect, useState } from "react";
 import {
@@ -358,6 +359,11 @@ export default function Page() {
                 </p>
               )}
             </section>
+            <RecordActivity
+              key={profileId}
+              records={records}
+              show={(e) => go(2, e.id)}
+            />
             <h3>Quick actions</h3>
             <div className="row">
               {[

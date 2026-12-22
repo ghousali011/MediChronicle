@@ -1,3 +1,4 @@
+import { plot } from "../lib/insights";
 import { useState } from "react";
 import { Data, Details, api, date, useTask } from "./ui";
 import { usage, itemFields, linkable, supportsItems } from "../lib/items";
@@ -295,32 +296,29 @@ export function LabTrends({
         groups.set(key, rows);
       }
   const [selection, choose] = useState("");
+  const [windowDays, setDays] = useState(0);
+  const [flagged, onlyFlags] = useState(false);
   const tests = [...groups.keys()];
   if (!tests.length) return null;
   const active = groups.has(selection) ? selection : tests[0];
-  const points = groups.get(active)!.sort((a, b) => a.day.localeCompare(b.day));
-  const values = points.map(({ row }) =>
-    /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(row.value) ? Number(row.value) : NaN,
+  const all = groups.get(active)!.sort((a, b) => a.day.localeCompare(b.day));
+  const end = Date.parse(all.at(-1)!.day);
+  const points = all.filter(
+    (p) => !windowDays || end - Date.parse(p.day) < windowDays * 86400000,
   );
-  const low = values.reduce((a, v) => Math.min(a, v), Infinity),
-    high = values.reduce((a, v) => Math.max(a, v), -Infinity);
-  const chart =
-    points.length > 1 &&
-    new Set(points.map((p) => p.day)).size === points.length &&
-    points[0].row.unit &&
-    values.every(Number.isFinite) &&
-    Number.isFinite(high - low);
-  const xy = values.map((v, i) => [
-    20 + (320 * i) / Math.max(values.length - 1, 1),
-    high === low ? 60 : 100 - ((v - low) / (high - low)) * 80,
-  ]);
+  const chart = plot(points);
+  const latest = points.at(-1)!;
+  const visible = points.filter((p) => !flagged || p.row.flag);
   return (
     <section className="panel stack">
       <h3>Lab trends</h3>
       <select
         aria-label="Compare test"
         value={active}
-        onChange={(e) => choose(e.target.value)}
+        onChange={(e) => {
+          choose(e.target.value);
+          onlyFlags(false);
+        }}
       >
         {tests.map((k) => (
           <option value={k} key={k}>
@@ -328,11 +326,39 @@ export function LabTrends({
           </option>
         ))}
       </select>
+      <select
+        aria-label="Lab history window"
+        value={windowDays}
+        onChange={(e) => setDays(Number(e.target.value))}
+      >
+        <option value={0}>All results</option>
+        {[30, 90, 180, 365].map((n) => (
+          <option key={n} value={n}>
+            {n} days ending on latest result
+          </option>
+        ))}
+      </select>
+      <div className="spread" aria-live="polite">
+        <strong>
+          {points.length} results · {points[0].day} – {latest.day}
+        </strong>
+        {chart && (
+          <span>
+            {points[0].row.value} → {latest.row.value} {latest.row.unit}
+          </span>
+        )}
+      </div>
+      {!chart && (
+        <small>
+          Charts require numeric results with a unit on at least two distinct
+          dates and one value per day.
+        </small>
+      )}
       {chart && (
         <div>
           <small>
-            Observed range · {low} – {high} {points[0].row.unit} · ordered by
-            sample or report date
+            Observed range · {chart.low} – {chart.high} {points[0].row.unit} ·
+            ordered by sample or report date
           </small>
           <svg
             viewBox="0 0 360 120"
@@ -344,10 +370,14 @@ export function LabTrends({
               stroke="#007763"
               strokeWidth="2"
               fill="none"
-              points={xy.join(" ")}
+              points={chart.xy.join(" ")}
             />
-            {xy.map(([x, y], i) => (
-              <circle key={i} cx={x} cy={y} r="4" fill="#007763" />
+            {chart.xy.map(([x, y], i) => (
+              <circle key={i} cx={x} cy={y} r="4" fill="#007763">
+                <title>
+                  {points[i].day} · {points[i].row.value} {points[i].row.unit}
+                </title>
+              </circle>
             ))}
           </svg>
         </div>
@@ -356,9 +386,31 @@ export function LabTrends({
         Grouped by test name, unit and specimen. Check methods and reference
         ranges before comparing.
       </small>
-      {points.map(({ row, e, day }, i) => (
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={flagged}
+          onChange={(e) => onlyFlags(e.target.checked)}
+        />
+        List only results with a recorded flag (
+        {points.filter((p) => p.row.flag).length})
+      </label>
+      {!visible.length && (
+        <small>
+          No flags recorded in this period. Missing flags do not imply normal
+          results.
+        </small>
+      )}
+      {visible.reverse().map(({ row, e, day }, i) => (
         <button key={i} className="spread" onClick={() => show(e)}>
-          <span>{day}</span>
+          <span>
+            {day} ·{" "}
+            {row.collected || e.data["Collection date"]
+              ? "Sample"
+              : e.data["Report date"]
+                ? "Report"
+                : "Record"}
+          </span>
           <strong>
             {row.value || "—"} {row.unit}
           </strong>
