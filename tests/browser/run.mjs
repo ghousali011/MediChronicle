@@ -13,6 +13,16 @@ try {
   }
   for (const suite of ["admin", "records", "camera", "queue", "doctor"])
     await import("./" + suite + ".mjs");
+} catch (error) {
+  if (process.env.GITHUB_ACTIONS)
+    console.error(
+      "::error::" +
+        String(error.stack)
+          .replaceAll("%", "%25")
+          .replaceAll("\n", "%0A")
+          .replaceAll("\r", "%0D"),
+    );
+  throw error;
 } finally {
   server.kill();
 }

@@ -1,13 +1,16 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH,
+  // Full Chromium includes the PDF viewer. Headless Shell can download PDFs instead.
+  ...(process.env.CHROMIUM_PATH
+    ? { executablePath: process.env.CHROMIUM_PATH }
+    : { channel: "chromium" }),
 });
 try {
   for (const width of [1280, 390]) {
     const p = await browser.newPage({ viewport: { width, height: 850 } });
     const pdf = await p.pdf();
-    p.setDefaultTimeout(8000);
+    p.setDefaultTimeout(15000);
     let restricted = false,
       calls = [],
       expired = false;
