@@ -1023,7 +1023,18 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         );
         const dest = join(root, "uploads", folder, img.id + ".png");
         if (local) assert.deepEqual(readFileSync(dest), png);
+        const images = await share(["Originals"], [img.id]);
+        const sharedImage = await guest("shared", images);
+        const preview = {
+          ...images,
+          ref: sharedImage.records[0].ref,
+          snapshot: sharedImage.snapshot,
+          thumbnail: true,
+        };
+        assert.match(await guest("sharedFile", preview), /^RIFF....WEBP/s);
+        await guest("sharedFile", { ...preview, snapshot: "changed" }, 410);
         await a("delete", { profileId, id: img.id });
+        await guest("sharedFile", preview, 410);
         assert.equal(existsSync(dest), false);
       }
     },

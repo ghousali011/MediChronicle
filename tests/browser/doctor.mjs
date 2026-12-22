@@ -6,6 +6,7 @@ const browser = await chromium.launch({
 try {
   for (const width of [1280, 390]) {
     const p = await browser.newPage({ viewport: { width, height: 850 } });
+    const pdf = await p.pdf();
     p.setDefaultTimeout(8000);
     let restricted = false,
       calls = [],
@@ -13,6 +14,8 @@ try {
     await p.route("**/api/*", async (route) => {
       const b = route.request().postDataJSON(),
         action = route.request().url().split("/").pop();
+      if (action === "sharedFile" && b.ref === "1")
+        return route.fulfill({ contentType: "application/pdf", body: pdf });
       if (action === "sharedFile")
         return route.fulfill({
           contentType: "image/png",
@@ -34,7 +37,9 @@ try {
                   Conditions: "Asthma",
                 },
                 snapshot: "s",
-                scope: restricted ? [] : ["Questions", "Summary", "Handover"],
+                scope: restricted
+                  ? []
+                  : ["Questions", "Summary", "Handover", "Originals"],
                 expires: new Date(Date.now() + 3600000),
                 records: Array.from({ length: 8 }, (_, i) => ({
                   items:
@@ -55,7 +60,12 @@ try {
                           },
                         ]
                       : [],
-                  mime: i === 7 ? "image/png" : null,
+                  mime:
+                    i === 1
+                      ? "application/pdf"
+                      : i === 0 || i === 7
+                        ? "image/png"
+                        : null,
                   kind: i === 1 ? "Lab" : "Prescription",
                   date: "2026-01-0" + (8 - i),
                   data:
@@ -74,7 +84,10 @@ try {
     });
     await p.goto("http://127.0.0.1:3169/shared#abc");
     const click = async (name) => {
-      if (width === 390 && ["Overview", "Handover"].includes(name))
+      if (
+        width === 390 &&
+        ["Overview", "Handover", "Document gallery"].includes(name)
+      )
         await p.getByLabel("Toggle navigation").click();
       await p.getByRole("button", { name, exact: true }).first().click();
     };
@@ -179,10 +192,42 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await click("Document gallery");
+    await p.locator(".mcTiles button").first().waitFor();
+    for (const tile of await p.locator(".mcTiles button").all()) {
+      await tile.scrollIntoViewIfNeeded();
+      await tile.locator("img").waitFor();
+    }
+    assert.equal(await p.locator(".mcTiles img").count(), 3);
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await p.locator(".mcTiles button").first().click();
+    await p.locator(".mcSurface img").waitFor();
+    if (width === 390) {
+      const box = await p.locator(".mcSurface").boundingBox();
+      await p.mouse.move(box.x + 200, box.y + 80);
+      await p.mouse.down();
+      await p.mouse.move(box.x + 50, box.y + 80);
+      await p.mouse.up();
+    } else await p.keyboard.press("ArrowRight");
+    await p.locator('.mcSurface img[alt*="2026-01-01"]').waitFor();
+    await click("Compare");
+    await p.locator(".mcSurface img").nth(1).waitFor();
+    await p.keyboard.press("Escape");
+    const opened = p.waitForEvent("popup");
+    await p.locator(".mcTiles button").nth(1).click();
+    const tab = await opened;
+    await tab.waitForURL(/^blob:/);
+    await tab.close();
+    await p.getByLabel("Search documents").fill("Panadol");
+    assert.equal(await p.locator(".mcTiles button").count(), 1);
     restricted = true;
     await p.reload();
     await p.getByText("Recent history").waitFor();
-    for (const name of ["Ask AI", "Handover", "AI summary"])
+    for (const name of ["Ask AI", "Handover", "AI summary", "Document gallery"])
       assert.equal(
         await p
           .getByRole("button", { name, exact: true, includeHidden: true })

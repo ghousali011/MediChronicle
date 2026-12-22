@@ -186,6 +186,8 @@ Saved notes are patient reports used in subsequent AI requests for that profile.
 
 The doctor view receives only selected record versions. **Select all** excludes Memory entries. Select individual notes under **Optional personal memories**. Updating a note invalidates its previously shared version. Chat transcripts and private cross-chat context are excluded from doctor AI requests.
 
+**Document gallery** appears when the patient shares Originals and at least one selected record has a file. The gallery groups files by record month, newest first. Select an image and swipe or use the arrow keys to browse. Compare pins one scan while you browse another. PDFs open in a new tab. Thumbnails load on demand, with PDF first pages rendered locally in the browser. Opening the gallery makes no AI calls. Revocation blocks future access but cannot recall a PDF already opened or a file already downloaded.
+
 The symptom conversation is experimental. A small local phrase list can display an emergency warning even without a provider. It can miss emergencies or flag historical or negated statements. A missing warning does not indicate safety. Model-generated questions, self-care information and previous clinician matches require clinical review. There is no clinical monitoring or emergency dispatch. Test with synthetic data pending clinical and privacy review.
 
 ### Care plan

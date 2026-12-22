@@ -32,6 +32,7 @@ import { api, Data, Logo, Details, Modal, RecordCard, useTask } from "../ui";
 import { Review, Handover } from "./clinical";
 import { clinicalModes, clinicalQuestions } from "../../lib/clinical";
 import "./portal.css";
+import { Gallery } from "./gallery";
 
 const labels: Record<string, string> = {
   Prescription: "Prescriptions",
@@ -321,6 +322,9 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
   );
   const sections = [
     ...groups,
+    ...(has("Originals") && records.some((e) => e.mime)
+      ? ["Document gallery"]
+      : []),
     ...(records.length ? ["Review"] : []),
     ...(has("Handover") ? ["Handover"] : []),
   ];
@@ -441,7 +445,9 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
           </section>
         )}
         {!chat && !detail && notice}
-        {tab === "Review" && records.length ? (
+        {tab === "Document gallery" && has("Originals") ? (
+          <Gallery view={view} matches={matches} />
+        ) : tab === "Review" && records.length ? (
           <Review view={view} show={show} discuss={discuss} />
         ) : tab === "Handover" && has("Handover") ? (
           <Handover view={view} show={show} report={report} save={saveReport} />

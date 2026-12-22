@@ -421,7 +421,7 @@ export async function shared(action: string, b: Body) {
     },
     orderBy: [{ date: "desc" as const }, { id: "asc" as const }],
   };
-  if (action === "heartbeat") {
+  if (action === "heartbeat" || action === "sharedFile") {
     const versions = await db.entry.findMany({
       ...selection,
       select: { version: true },
@@ -434,7 +434,30 @@ export async function shared(action: string, b: Body) {
       "Shared information changed. Reopen the link.",
       410,
     );
-    return { ok: true };
+    if (action === "heartbeat") return { ok: true };
+    check(has("Originals"));
+    const version = versions.find(
+      (v) => digest(hash + v.version) === b.ref,
+    )?.version;
+    check(version);
+    const entry = await db.entry.findFirst({
+      where: { ...selection.where, version },
+    });
+    check(entry?.mime);
+    await db.access.create({ data: { shareId: s.id, action } });
+    const bytes = await read(entry);
+    let response: Response;
+    if (b.thumbnail === true && entry.mime.startsWith("image/")) {
+      const sharp = (await import("sharp")).default;
+      const preview = await sharp(bytes, { limitInputPixels: 50000000 })
+        .rotate()
+        .resize(420, 420, { fit: "inside", withoutEnlargement: true })
+        .webp()
+        .toBuffer();
+      response = fileResponse({ ...entry, mime: "image/webp" }, preview);
+    } else response = fileResponse(entry, bytes);
+    await verifyAccess(versions.length);
+    return response;
   }
   const records = await readEntries(selection);
   const visits = new Map(records.map((e, i) => [e.id, i + 1]));
@@ -480,10 +503,6 @@ export async function shared(action: string, b: Body) {
       undefined,
       "Handover",
     );
-  } else if (action === "sharedFile") {
-    const e = records.find((r) => digest(hash + r.version) === b.ref);
-    check(has("Originals") && e?.mime);
-    result = fileResponse(e, await read(e));
   } else {
     check(b.summary ? has("Summary") : has("Questions"));
     await throttle("ai" + hash, 5);
@@ -502,23 +521,26 @@ export async function shared(action: string, b: Body) {
           .parse(b.specialty);
     result = await ask(b, data, records, true);
   }
-  check(
-    await db.share.findFirst({
-      where: { ...where, expires: { gt: new Date() } },
-    }),
-  );
-  // An in-flight response must not resurrect an edited or withdrawn source.
-  if (
-    (await db.entry.count({
-      where: {
-        profileId: s.profileId,
-        version: { in: s.versions },
-        kind: { in: kinds },
-      },
-    })) !== records.length
-  )
-    throw new Problem("Shared information changed. Reopen the link.", 410);
+  await verifyAccess(records.length);
   return result;
+  async function verifyAccess(count: number) {
+    check(
+      await db.share.findFirst({
+        where: { ...where, expires: { gt: new Date() } },
+      }),
+    );
+    // An in-flight response must not resurrect an edited or withdrawn source.
+    if (
+      (await db.entry.count({
+        where: {
+          profileId: selection.where.profileId,
+          version: selection.where.version,
+          kind: { in: kinds },
+        },
+      })) !== count
+    )
+      throw new Problem("Shared information changed. Reopen the link.", 410);
+  }
 }
 export async function patient(
   action: string,

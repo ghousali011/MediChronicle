@@ -1,0 +1,189 @@
+.mcFilters,
+.mcTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 142px), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.mcFilters label,
+.mcFilters input,
+.mcFilters select {
+  min-width: 0;
+  width: 100%;
+}
+.mcTiles {
+  margin-top: 12px;
+  align-items: stretch;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+}
+.mcTiles.mcLarge {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr));
+}
+.mcTiles.mcList {
+  grid-template-columns: 1fr;
+}
+.mcGallery .mcTiles button {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 7px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  gap: 8px;
+  text-align: left;
+  align-items: start;
+}
+.mcGallery .mcTiles button:hover {
+  background: #e6f6ef;
+  border-color: #13846c;
+}
+.mcPreview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 132px;
+  background: #edf5f2;
+  border-radius: 7px;
+  color: #28594d;
+  overflow: hidden;
+}
+.mcPreview img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.mcPreview b {
+  position: absolute;
+  bottom: 5px;
+  left: 5px;
+  color: white;
+  background: #b83030;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.mcLarge .mcPreview {
+  height: 235px;
+}
+.mcGallery .mcList button {
+  flex-direction: row;
+  align-items: center;
+}
+.mcList .mcPreview {
+  width: 60px;
+  height: 65px;
+  flex: none;
+}
+body:has(.mcViewer[open]) {
+  overflow: hidden;
+}
+dialog.mcViewer[open] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 10px;
+  background: #082b27;
+  color: white;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mcViewer details {
+  max-height: 20dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.mcViewer summary {
+  cursor: pointer;
+}
+.mcPanes,
+.mcTools,
+.mcStrip {
+  display: flex;
+  gap: 8px;
+}
+.mcPanes {
+  flex: 1;
+  min-height: 0;
+}
+.mcScan {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.mcTools {
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.mcViewer .mcTools button,
+.mcViewer .mcTools a,
+.mcViewer .mcStrip button {
+  background: #15483f;
+  border: 1px solid #52887d;
+  color: white;
+  padding: 6px;
+  min-height: 34px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.mcTools svg {
+  width: 18px;
+  height: 18px;
+}
+.mcSurface {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background: #041e1a;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+.mcSurface img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  cursor: grab;
+}
+.mcStrip {
+  overflow-x: auto;
+  flex: none;
+}
+.mcViewer .mcStrip button {
+  width: 58px;
+  flex: none;
+  padding: 2px;
+}
+.mcViewer .mcStrip button[aria-current="true"] {
+  border: 3px solid #72f5c3;
+}
+.mcStrip .mcPreview {
+  height: 50px;
+}
+@media (max-width: 650px) {
+  .mcPanes {
+    flex-direction: column;
+  }
+  .mcTools {
+    gap: 4px;
+  }
+  .mcFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
