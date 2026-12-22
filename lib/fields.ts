@@ -98,6 +98,7 @@ export const scopes = [
   "Originals",
   "Questions",
   "Summary",
+  "Handover",
 ];
 export const formats = [
   "image/jpeg",

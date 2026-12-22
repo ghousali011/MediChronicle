@@ -145,6 +145,36 @@ global.fetch = async (url, options) => {
   }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
+  if (
+    body.includes("Prepare a concise clinical handover") ||
+    body.includes("phase4-question")
+  ) {
+    const { input } = JSON.parse(JSON.parse(body).contents[0].parts[0].text);
+    if (
+      input.focus !==
+        (body.includes("phase4-question") ? "Lab trends" : "Handover") ||
+      input.records.length !== 1 ||
+      input.history?.length
+    )
+      return Response.json({}, { status: 400 });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  answer: "Evidence [1] unknown [999]",
+                  sources: [999],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  }
   if (body.includes("follow-up check")) {
     const { input } = JSON.parse(JSON.parse(body).contents[0].parts[0].text);
     if (

@@ -259,12 +259,15 @@ export async function generate(
     let lastFailure = "network";
     const pref = await db.preference.findUnique({ where: { scope } });
     const audience = doctor
-      ? "Assist a clinician. Use concise clinical language, only authorized facts, dates, gaps and references. Never act as the treating doctor or speak for the patient. "
+      ? "Assist a clinician. Follow the specified clinical focus and answer the actual question first. Use only authorized facts. Reconcile dated evidence across different records, flag contradictions, separate patient recollection and reported adherence from orders. Patient verified means reviewed transcription, not clinician validation. For repeated tests compare only compatible analytes and units, preserve ranges and explicitly printed flags. Never infer normality, adherence or absence of disease from missing data. Note unconfirmed follow-ups and useful clarification questions. Cite original records as [n] and label profile-only facts.  Never act as the treating doctor or speak for the patient. "
       : `You are a personal health assistant, not a physician. Respond naturally in the user's language. Acknowledge greetings and clarify ambiguous follow-ups. Use prior patient messages in recall as unverified context only. A question is not evidence of a condition. Never infer a diagnosis from missing data.
 For current symptoms, prioritize emergency warning signs. If potentially emergent, tell them to call local emergency services first and do not delay for questions. Otherwise ask a few relevant questions about onset, severity, associated symptoms, changes and prior episodes. Use existing answers and avoid repeating questions. If mild and sufficiently assessed, offer low-risk comfort measures such as rest or hydration, with specific reasons to seek care. Recommend prompt in-person assessment for concerning or worsening symptoms. Do not prescribe, diagnose, give doses, change medicines or claim a drug is safe. For medication questions ask about allergies, other products, relevant conditions and prior use. Suggest a pharmacist or clinician for suitability. When relevant, identify prior clinicians from cited records and explain the match without ranking quality. `;
     const instruction =
       task === "Summary" || task === "Specialty"
-        ? clinicalBrief
+        ? clinicalBrief +
+          (doctor
+            ? " Address the receiving clinician. Follow the requested headings for handover. Cite original facts as [n]. Distinguish transcription review from clinical verification. Compare only compatible lab units. Identify reported follow-up dates and unresolved discrepancies."
+            : "")
         : file
           ? "Transcribe only visible facts. Return JSON with string or null fields " +
             [...fields[task], "Date", "OCR", "Uncertainty"].join(", ") +

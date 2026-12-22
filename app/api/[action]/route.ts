@@ -35,7 +35,16 @@ export async function POST(
     )
       return json(await auth(action, b));
     const user = await current();
-    if (["shared", "heartbeat", "sharedFile", "sharedAsk"].includes(action)) {
+    if (
+      [
+        "shared",
+        "heartbeat",
+        "sharedFile",
+        "sharedAsk",
+        "sharedHandover",
+        "sharedPrint",
+      ].includes(action)
+    ) {
       check(!user?.admin);
       const r = await shared(action, b);
       return r instanceof Response ? r : json(r);

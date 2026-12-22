@@ -1104,6 +1104,46 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "clinical focus, evidence and separate handover consent",
+    async () => {
+      for (const scope of [
+        ["Questions", "Summary"],
+        ["Handover"],
+        ["Handover", "Summary", "Questions"],
+      ]) {
+        const key = await share(scope);
+        const { snapshot } = await guest("shared", key);
+        const req = { ...key, snapshot };
+        await guest("sharedPrint", req, scope.includes("Handover") ? 200 : 403);
+        await guest("sharedPrint", { ...req, snapshot: "stale" }, 410);
+        if (scope.length < 3) {
+          await guest("sharedHandover", req, 403);
+          continue;
+        }
+        const ask = {
+          ...req,
+          focus: "Lab trends",
+          question: "phase4-question",
+        };
+        await guest("sharedAsk", { ...ask, focus: "unsupported" }, 400);
+        for (const response of [
+          await guest("sharedAsk", ask),
+          await guest("sharedHandover", {
+            ...req,
+            question: "private-marker",
+            history: [{ answer: "private-marker" }],
+          }),
+        ]) {
+          assert.deepEqual(response.sources, [1]);
+          assert.equal(
+            response.answer,
+            "Evidence [1] unknown [unverified citation]",
+          );
+        }
+      }
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);

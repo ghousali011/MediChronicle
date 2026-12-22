@@ -1,3 +1,4 @@
+import { clinicalModes, handoverPrompt } from "./clinical";
 import { emailReady, reminderAction } from "./reminders";
 import { proposal, suggestion } from "./memory";
 import { relevantMessages } from "./companion";
@@ -86,8 +87,16 @@ async function answerHistory(
   history: unknown,
   doctor: boolean,
   recall: unknown,
+  focus?: string,
 ) {
-  const common = { today: new Date(), question, profile, history, recall };
+  const common = {
+    today: new Date(),
+    question,
+    profile,
+    history,
+    recall,
+    focus,
+  };
   type Item = ReturnType<typeof publicEntry> & {
     repeats?: { source: number; date: Date }[];
   };
@@ -143,7 +152,15 @@ async function answerHistory(
       await generate(task, input, undefined, false, doctor),
     );
     const ids = new Set(allowed);
-    return { ...result, sources: result.sources.filter((n) => ids.has(n)) };
+    const sources = result.sources.filter((n) => ids.has(n));
+    if (!doctor) return { ...result, sources };
+    const answer = result.answer.replace(/\[(\d+)\]/g, (match, raw) => {
+      const n = Number(raw);
+      if (!ids.has(n)) return "[unverified citation]";
+      if (!sources.includes(n)) sources.push(n);
+      return match;
+    });
+    return { answer, sources };
   }
   let briefs: Brief[] = [];
   for (const batch of batches) {
@@ -225,6 +242,9 @@ async function ask(
     history,
     doctor,
     recall,
+    doctor && task === "Question"
+      ? z.enum(clinicalModes).optional().parse(b.focus)
+      : undefined,
   );
   if (/^(?:unavailable|not available|n\/a)[.! ]*$/i.test(result.answer))
     return {
@@ -275,9 +295,13 @@ export async function shared(action: string, b: Body) {
       "Shared information changed. Reopen the link.",
       410,
     );
+  if (action === "sharedHandover" || action === "sharedPrint") {
+    check(has("Handover") && b.snapshot === snapshot);
+    if (action === "sharedHandover") check(has("Summary"));
+  }
   if (action !== "heartbeat")
     await db.access.create({ data: { shareId: s.id, action } });
-  if (action === "heartbeat") return { ok: true };
+  if (action === "heartbeat" || action === "sharedPrint") return { ok: true };
   if (action === "shared")
     return {
       data,
@@ -291,7 +315,19 @@ export async function shared(action: string, b: Body) {
       })),
     };
   let result;
-  if (action === "sharedFile") {
+  if (action === "sharedHandover") {
+    await throttle("ai" + hash, 5);
+    result = await answerHistory(
+      "Summary",
+      handoverPrompt,
+      data,
+      records,
+      undefined,
+      true,
+      undefined,
+      "Handover",
+    );
+  } else if (action === "sharedFile") {
     const e = records.find((r) => digest(hash + r.version) === b.ref);
     check(has("Originals") && e?.mime);
     result = fileResponse(e, await read(e));
@@ -318,6 +354,17 @@ export async function shared(action: string, b: Body) {
       where: { ...where, expires: { gt: new Date() } },
     }),
   );
+  // An in-flight response must not resurrect an edited or withdrawn source.
+  if (
+    (await db.entry.count({
+      where: {
+        profileId: s.profileId,
+        version: { in: s.versions },
+        kind: { in: kinds },
+      },
+    })) !== records.length
+  )
+    throw new Problem("Shared information changed. Reopen the link.", 410);
   return result;
 }
 export async function patient(

@@ -151,3 +151,11 @@ Repeated topics count distinct UTC dates across saved records. They may reflect 
 ```sh
 openssl rand -hex 32
 ```
+
+## Clinical review and handover
+
+Open **Clinical review** on a shared link with records to search the shared history and compare two entries without calling an AI provider. With permission for questions, clinicians can prepare a comparison in chat or focus a conversation on medicines, lab trends, symptoms or care gaps. Check citations against the shared entries. A valid source number alone cannot establish clinical accuracy.
+
+To enable **Handover**, create a new link and explicitly select clinical handover and printing. **Select all** leaves this permission and personal memories unchanged. Private patient conversations stay private. Patients can share individual saved memories.
+
+The report works without AI. Allow summaries as well to enable **Draft AI handover**. Review the draft before printing or saving a PDF. The app checks access again when printing. Revoking a link cannot withdraw saved copies.

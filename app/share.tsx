@@ -49,7 +49,10 @@ export default function Sharing({
                 e.currentTarget.form
                   ?.querySelectorAll<HTMLInputElement>("input[type=checkbox]")
                   .forEach((box) => {
-                    if (!checked || box.name !== "memory")
+                    if (
+                      !checked ||
+                      (box.name !== "memory" && box.value !== "Handover")
+                    )
                       box.checked = checked;
                   });
                 show(undefined);
@@ -61,8 +64,9 @@ export default function Sharing({
         </div>
         <small>
           Select all includes original files, contact details, AI permissions
-          and all records except personal memories. Only generating a link
-          grants access. Changing selections does not revoke existing links.
+          and all records except personal memories. Handover requires separate
+          consent. Only generating a link grants access. Changing selections
+          does not revoke existing links.
         </small>
         <p>
           Anyone with the link can read selected records, including notes and
@@ -79,6 +83,7 @@ export default function Sharing({
                 "Allow original downloads",
                 "Allow Gemini and Groq fallback for questions",
                 "Allow Gemini and Groq fallback for summaries",
+                "Allow clinical handover and printing. Saved copies can outlast the link. AI drafting also requires summaries.",
               ][i]
             }
           </label>

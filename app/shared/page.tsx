@@ -12,6 +12,8 @@ import {
   Files,
 } from "lucide-react";
 import { api, Data, Logo, Details, Modal, RecordCard, useTask } from "../ui";
+import { Review, Handover } from "./clinical";
+import { clinicalModes, clinicalQuestions } from "../../lib/clinical";
 import "./portal.css";
 
 const labels: Record<string, string> = {
@@ -37,13 +39,6 @@ const specialties = [
   "Medication",
   "Laboratory",
   "Full history",
-];
-const suggestions = [
-  "Which chronic conditions are documented?",
-  "Which antibiotics were prescribed?",
-  "Were any drug reactions recorded?",
-  "What changed in the lab results?",
-  "Which medicines were prescribed in the past six months?",
 ];
 const day = (e: Data) => e.date.slice(0, 10);
 const stamp = (n: number) =>
@@ -149,6 +144,19 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
   const { run, busy, notice } = useTask(),
     conversation = threads[index],
     summary = summaries[specialty];
+  type Focus = (typeof clinicalModes)[number];
+  const [modes, setModes] = useState<Focus[]>(["General review"]);
+  const [report, saveReport] = useState<Data>();
+  function discuss(mode: Focus, question: string) {
+    if (busy) return;
+    if (conversation.length || draft) {
+      save([...threads, []]);
+      setModes([...modes, mode]);
+      switchTo(threads.length);
+    } else setModes(modes.map((m, i) => (i === index ? mode : m)));
+    type(question);
+    open(true);
+  }
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -238,6 +246,7 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
         token,
         snapshot,
         question,
+        focus: modes[index],
         history: conversation.slice(-8).map((r) => ({
           question: r.question,
           answer: r.answer.slice(0, 3000),
@@ -344,19 +353,32 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
           </section>
         )}
         <div className="row" role="navigation" aria-label="Shared records">
-          {["", ...groups].map((k) => (
+          {[
+            "",
+            ...(records.length ? ["Review"] : []),
+            ...(has("Handover") ? ["Handover"] : []),
+            ...groups,
+          ].map((k) => (
             <button
               key={k}
               aria-current={tab === k ? "page" : undefined}
               className={tab === k ? "primary" : ""}
               onClick={() => go(k)}
             >
-              {labels[k] || "Overview"}
+              {k === "Review"
+                ? "Clinical review"
+                : k === "Handover"
+                  ? "Handover"
+                  : labels[k] || "Overview"}
             </button>
           ))}
         </div>
         {!chat && !detail && notice}
-        {!tab ? (
+        {tab === "Review" && records.length ? (
+          <Review view={view} show={show} discuss={discuss} />
+        ) : tab === "Handover" && has("Handover") ? (
+          <Handover view={view} show={show} report={report} save={saveReport} />
+        ) : !tab ? (
           <>
             {summaryPanel && has("Summary") && (
               <section className="panel stack">
@@ -529,6 +551,7 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
               <button
                 disabled={busy || !conversation.length}
                 onClick={() => {
+                  setModes([...modes, "General review"]);
                   save([...threads, []]);
                   switchTo(threads.length);
                   type("");
@@ -540,10 +563,28 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
             </div>
           </div>
           <div ref={log} className="stack chatLog" aria-live="polite">
+            <label>
+              Clinical focus
+              <select
+                disabled={busy}
+                value={modes[index]}
+                onChange={(e) =>
+                  setModes(
+                    modes.map((m, i) =>
+                      i === index ? (e.target.value as Focus) : m,
+                    ),
+                  )
+                }
+              >
+                {clinicalModes.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
             {!conversation.length && (
               <>
                 <h3>Ask about the shared history</h3>
-                {suggestions.map((q) => (
+                {clinicalQuestions[modes[index]].map((q) => (
                   <button key={q} disabled={busy} onClick={() => ask(q)}>
                     {q}
                   </button>
@@ -592,6 +633,22 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
       {detail && (
         <Modal close={() => show(undefined)}>
           <RecordCard e={detail}>
+            {has("Questions") && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  show(undefined);
+                  discuss(
+                    "General review",
+                    "Explain the findings in source [" +
+                      detail.source +
+                      "] and compare with relevant prior records.",
+                  );
+                }}
+              >
+                Discuss this record
+              </button>
+            )}
             {detail.mime?.startsWith("image/") && (
               <OriginalImage
                 token={token}
