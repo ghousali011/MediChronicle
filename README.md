@@ -12,7 +12,7 @@ Back up the intended PostgreSQL database, pull the release, install dependencies
 - **Lab reports** · Check test names, decimal precision, units, specimen, ranges, printed flags and dates. The trend selector groups matching names, units and specimen text. Charts use numeric measurements on distinct dates and spacing by elapsed time. Qualitative results remain visible. No unit conversion or clinical interpretation is performed.
 - **Older documents** · Edit the record and choose **Organize text into rows**. Each line becomes an editable name. Separate the values manually and review all fields. Unsaved changes can be discarded. The original attachment and extraction are retained.
 - **Visits** · Choose an optional related visit when adding or editing a document. A visit can have multiple linked records. Deleting a visit removes the links and leaves its documents intact. The directory is built from the current profile's recorded clinicians and facilities. Sharing a visit never selects its documents automatically. Doctors see a link only when both records are shared.
-- **Timeline** · Add allergy details or symptom episodes. Use **Revision history** to review earlier versions of an edited medical record. Snapshots begin with the first change after the upgrade, remain private to the account owner and are included in the JSON export. Deleting the record removes its snapshots. Download original files separately.
+- **Timeline** · Add allergy details or symptom episodes. Use **Revision history** to review earlier versions of an edited medical record. Snapshots begin with the first change after the upgrade, remain private to the account owner and are included in the JSON export. Deleting the record removes its snapshots. The complete ZIP export includes original files.
 
 ## Phase 5 rollout
 
@@ -189,8 +189,18 @@ The report works without AI. Allow summaries as well to enable **Draft AI handov
 - A cited patient summary can be reused for 15 minutes from generation, within the same UTC day, profile, clinical record versions and settings. A reused summary offers a fresh generation button. Deleting the original conversation removes its cache entry. Summary reuse still requires AI consent and counts toward request throttling.
 - When Groq is unavailable and a Gemini summary route fails with a service error, another configured ready Gemini route may be tried within the request deadline. Standard provider charges apply to retries.
 
-### Phase 8 · Record activity and lab comparisons
+### Record activity and lab comparisons
 
 Patient dashboards and shared overviews show monthly record counts. Select a type, switch between six and twelve months, or page back from the latest matching record. Select a bar to open the records behind it. An empty month means there are no matching records in this view. Record counts do not measure illness or medication use.
 
 In Lab reports, select a test and a window ending on the latest matching result. Dates use the sample date when available, then the report or record date. The flag checkbox filters the list only. It preserves flags as entered, including normal flags. Select a row to check the source. Charts and counts use the records already visible in the portal and make no additional AI requests.
+
+### Phase 8 · Patient experience and notifications
+
+- Use the dashboard shortcuts or mobile navigation to add records. The bell lists reminders, symptom check-ins and outstanding follow-ups for the selected profile. In Medications, filter individual entries by reported use and select one to review its source.
+- In Care plan choose a start date, local time and optional last day. The saved time zone stays fixed during travel. Legacy date-only reminders retain UTC semantics. The open page checks the clock every 15 seconds and on focus. There are no device push alerts.
+- For time-specific email, configure the SMTP and CRON_SECRET settings above. Keep the daily Vercel schedule on Hobby. On a host supporting frequent cron, schedule the authenticated GET every minute. Alternatively run `node scripts/reminder-worker.mjs` under a process supervisor on an always-on host with APP_URL and CRON_SECRET. The worker checks the server without needing patient credentials. With only daily cron, a timed repeat can miss its delivery window entirely. Use a separate reliable alarm for critical reminders.
+- Select up to eight documents of one type after consenting to extraction. The browser processes them sequentially. Choose **Continue in background** to browse the same profile. Keep the tab open until review is complete. Skipping discards the draft, and closing the page clears unsaved work. A request already sent can still incur provider charges. Retry failed items individually.
+- Supported devices offer a rear-camera file picker. Rotation only changes the preview. Optional JPEG resizing changes the stored file and may remove fine detail. Keep it off to retain the original.
+- Settings offers a complete ZIP containing all family profiles, records, reminders, conversations, revision history and linked attachments. The archive is assembled in browser memory and is unencrypted. Use a trusted device with enough free memory for large histories.
+- Use the browser install menu over HTTPS to install MediChronicle. The service worker caches only a generic offline page. Private data and APIs require network access.

@@ -1331,6 +1331,35 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         }).then((r) => r.json());
       assert.equal((await fetch(origin + "/api/reminders")).status, 401);
       assert.equal((await job()).sent, 0);
+      const timed = {
+        ...payload,
+        day: "2098-01-01",
+        data: {
+          ...payload.data,
+          email: true,
+          zone: "Asia/Karachi",
+          time: "09:15",
+        },
+      };
+      await a(
+        "scheduleReminder",
+        { ...timed, data: { ...timed.data, zone: "Invalid/Zone" } },
+        400,
+      );
+      await a(
+        "scheduleReminder",
+        { ...timed, data: { ...timed.data, time: "26:55" } },
+        400,
+      );
+      const later = await a("scheduleReminder", timed);
+      assert.equal(later.data.time, "09:15");
+      assert.equal(later.data.zone, "Asia/Karachi");
+      assert.equal((await job()).sent, 0);
+      await a("removeReminder", {
+        profileId,
+        id: later.id,
+        version: later.version,
+      });
       const single = await a("scheduleReminder", {
         ...payload,
         data: { ...payload.data, until: undefined, email: true },

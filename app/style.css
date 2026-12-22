@@ -416,3 +416,22 @@ dialog::backdrop {
 .monthBars span { width:68%; max-width:44px; border-radius:6px 6px 2px 2px; background:var(--teal) }
 .monthBars small { font-size:11px }
 .monthDetails { max-height:270px; overflow:auto }
+
+.quickGrid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.quickGrid button {justify-content:flex-start;padding:18px 14px;color:var(--teal)}
+.quickGrid svg {flex:none}
+.patientWelcome {background:linear-gradient(120deg,#004b49,#007e70);padding:clamp(20px,4vw,42px)}
+.bellButton,.medicineTile b {background:#def4ef;color:#005651}
+.medicineTile {display:grid;justify-content:stretch;text-align:left;gap:5px;overflow-wrap:anywhere;padding:18px;border-left:4px solid var(--teal)}
+.medicineTile strong {font-size:18px}
+.medicineTile b {width:fit-content;border-radius:8px;padding:4px 10px;font-size:12px}
+@media(max-width:950px){.quickGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.quickGrid button{padding:12px 8px;font-size:13px}}
+@media(max-width:850px){
+.mobileBar {box-shadow:0 -5px 16px #103d4210;padding-inline:8px}
+.mobileBar button[aria-current] {background:#def4ef;color:#005651;border-radius:14px}
+.patientShell header>.row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;width:100%}
+.patientShell header select {min-width:0}
+.patientShell .dashboardActions {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.patientShell .dashboardActions button:first-child {grid-column:1/-1}
+.patientShell .dashboardActions button {padding:10px 5px;font-size:13px}
+}

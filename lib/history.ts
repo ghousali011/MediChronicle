@@ -1077,7 +1077,10 @@ export async function patient(
     return { ok: true };
   }
   check(kinds.includes(e.kind));
-  if (action === "file" && e.mime) return fileResponse(e, await read(e));
+  if (action === "file" && e.mime) {
+    check(!b.version || b.version === e.version, "File changed", 409);
+    return fileResponse(e, await read(e));
+  }
   if (
     action === "extract" &&
     e.mime &&

@@ -385,173 +385,354 @@ function DocumentUpload({
   manual: () => void;
 }) {
   const [authorized, authorize] = useState(false);
-  const [file, select] = useState<File>();
-  const [draft, show] = useState<Data>();
-  const [image, preview] = useState("");
+  type Job = { file: File; draft?: Data; error?: string };
+  const [jobs, update] = useState<Job[]>([]);
+  const [hidden, minimize] = useState(false);
+  const [compress, optimize] = useState(false);
+  const [rotation, rotate] = useState(0);
+  const [problem, warn] = useState("");
   const { busy, notice, run } = useTask();
   const title = kind === "Lab" ? "lab report" : "prescription";
+  const current = jobs[0];
+  const file = current?.file,
+    draft = current?.draft;
+  const [image, preview] = useState("");
   useEffect(() => {
-    if (!file) return;
+    rotate(0);
+    if (!file) {
+      preview("");
+      return;
+    }
     const url = URL.createObjectURL(file);
     preview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-  function extract(next: File) {
-    select(next);
-    show(undefined);
-    run(async () => {
-      const result = await api(
-        "previewDocument",
-        { profileId, kind, aiConsent: "document-v1" },
-        next,
-      );
-      show(result);
-    });
+  useEffect(() => {
+    if (!file) return;
+    const warnLeave = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warnLeave);
+    return () => window.removeEventListener("beforeunload", warnLeave);
+  }, [file]);
+  const pending = jobs.find((j) => !j.draft && !j.error);
+  useEffect(() => {
+    if (!pending) return;
+    let cancelled = false;
+    async function processFile() {
+      const job = pending!;
+      try {
+        const prepared =
+          compress && job.file.type.startsWith("image/")
+            ? await photo(job.file)
+            : job.file;
+        if (cancelled) return;
+        if (prepared.size > upload.limit * 1000000)
+          throw Error("File exceeds the upload limit.");
+        const result = await api(
+          "previewDocument",
+          { profileId, kind, aiConsent: "document-v1" },
+          prepared,
+        );
+        if (!cancelled)
+          update((list) =>
+            list.map((j) =>
+              j === job ? { file: prepared, draft: result } : j,
+            ),
+          );
+      } catch (error) {
+        if (!cancelled)
+          update((list) =>
+            list.map((j) =>
+              j === job
+                ? {
+                    ...job,
+                    error:
+                      error instanceof Error
+                        ? error.message
+                        : "Extraction failed",
+                  }
+                : j,
+            ),
+          );
+      }
+    }
+    void processFile();
+    return () => {
+      cancelled = true;
+    };
+  }, [pending, compress, profileId, kind, upload.limit]);
+  function enqueue(input: HTMLInputElement) {
+    const files = Array.from(input.files || []);
+    input.value = "";
+    if (files.length > 8) {
+      warn("Choose up to eight documents at once.");
+      return;
+    }
+    warn("");
+    update(files.map((file) => ({ file })));
   }
+  function discard() {
+    if (
+      !busy &&
+      (!file ||
+        confirm(
+          "Discard all remaining drafts? Files already sent may still finish processing.",
+        ))
+    )
+      close();
+  }
+  const status =
+    jobs.filter((j) => j.draft).length +
+    " ready · " +
+    jobs.filter((j) => j.error).length +
+    " failed · " +
+    jobs.length +
+    " remaining";
   const data = draft?.extraction;
   const date = local(data?.Date);
   return (
-    <Modal
-      close={() => {
-        if (!busy || !draft) close();
-      }}
-    >
-      <h2>Upload {title}</h2>
-      <div className="stack mt-5">
-        <p>
-          Selecting a file sends it to Gemini for extraction. Review the details
-          below before adding it to your history.
-        </p>
-        {!file && (
-          <>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={authorized}
-                onChange={(e) => authorize(e.target.checked)}
-              />
-              I agree to send this document, including any personal details, to
-              Gemini for extraction.
-            </label>
-            <button type="button" onClick={manual}>
-              Enter manually without AI
-            </button>
-          </>
-        )}
-        <label className="panel bg-teal-50">
-          Choose a photo or PDF
-          <input
-            type="file"
-            disabled={busy || !authorized || !upload.formats.length}
-            accept={upload.formats.join(",")}
-            onChange={(e) => {
-              const next = e.target.files?.[0];
-              if (next) extract(next);
-            }}
-          />
-          <small>{uploadLabel(upload)}</small>
-        </label>
-        {file &&
-          image &&
-          (file.type.startsWith("image/") ? (
-            <a href={image} target="_blank" rel="noreferrer">
-              <img
-                className="max-h-64 mx-auto rounded-lg"
-                src={image}
-                alt={"Original " + title}
-              />
-              <small>Open full image</small>
-            </a>
-          ) : (
-            <a href={image} target="_blank" rel="noreferrer">
-              View original PDF
-            </a>
-          ))}
-        {busy ? (
-          <div className="notice" role="status">
-            {draft ? "Saving your record…" : "Extracting details with Gemini…"}
-          </div>
-        ) : (
-          notice
-        )}
-        {!draft && !busy && (
-          <div className="row">
-            {file && (
-              <button onClick={() => extract(file)}>Retry extraction</button>
-            )}
-            <button onClick={manual}>Enter manually instead</button>
-          </div>
-        )}
-        {draft && file && (
-          <form
-            className="stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              run(async () => {
-                await api(
-                  "addDocument",
-                  {
-                    profileId,
-                    kind,
-                    ...draft,
-                    ...additions(form),
-                    localTime: form.get("date"),
-                    date: new Date(String(form.get("date"))).toISOString(),
-                    data: Object.fromEntries(
-                      [...fields[kind], "Medicine use"].map((key) => [
-                        key,
-                        form.get(key) ?? "",
-                      ]),
-                    ),
-                  },
-                  file,
-                );
-                await done();
-              });
-            }}
-          >
-            <h3>Review extracted details</h3>
-            <div className="panel bg-amber-50">
-              <strong>AI draft • Check against the original</strong>
-              <p>
-                {data.Uncertainty ||
-                  "Check for missing or misread information."}
-              </p>
-              <details>
-                <summary>Original transcription</summary>
-                <p>{data.OCR}</p>
-              </details>
-            </div>
-            <label>
-              Document date and time
-              <input
-                type="datetime-local"
-                name="date"
-                required
-                defaultValue={date || local(new Date().toISOString())}
-              />
-              {!date && (
-                <small>
-                  Document date unclear. The upload time is shown as a fallback.
-                </small>
+    <>
+      {hidden && (
+        <button className="primary" onClick={() => minimize(false)}>
+          Review uploads · {status}
+        </button>
+      )}
+      <Modal hidden={hidden} close={discard}>
+        <h2>Upload {title}</h2>
+        <div className="stack mt-5">
+          <p>
+            Selecting a file sends it to Gemini for extraction. Review the
+            details below before adding it to your history.
+          </p>
+          {!file && (
+            <>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={authorized}
+                  onChange={(e) => authorize(e.target.checked)}
+                />
+                I agree to send these documents, including any personal details,
+                to Gemini for extraction.
+              </label>
+              <button type="button" onClick={manual}>
+                Enter manually without AI
+              </button>
+            </>
+          )}
+          {!file && (
+            <>
+              {upload.formats.includes("image/jpeg") && (
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={compress}
+                    onChange={(e) => optimize(e.target.checked)}
+                  />
+                  Save smaller JPEG copies instead of original photos (up to
+                  2400 px). Verify fine print.
+                </label>
               )}
-            </label>
-            <RecordFields kind={kind} data={data} />
-            <ItemEditor kind={kind} data={data} />
-            <VisitSelect kind={kind} visits={visits} />
-            <p>By clicking Add, you confirm that you reviewed these details.</p>
-            <div className="row">
-              <button disabled={busy} type="button" onClick={close}>
-                Cancel
-              </button>
-              <button disabled={busy} className="primary" type="submit">
-                Add
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </Modal>
+              <label className="panel bg-teal-50">
+                Choose up to 8 photos or PDFs
+                <input
+                  type="file"
+                  multiple
+                  disabled={!authorized || !upload.formats.length}
+                  accept={upload.formats.join(",")}
+                  onChange={(e) => enqueue(e.target)}
+                />
+                <small>{uploadLabel(upload)}</small>
+              </label>
+              {upload.formats.includes("image/jpeg") && (
+                <label>
+                  Take a photo in even light with all four corners visible
+                  <input
+                    type="file"
+                    capture="environment"
+                    accept="image/jpeg"
+                    disabled={!authorized}
+                    onChange={(e) => enqueue(e.target)}
+                  />
+                </label>
+              )}
+              {problem && <p role="alert">{problem}</p>}
+            </>
+          )}
+          {file && (
+            <>
+              <strong>{file.name}</strong>
+              <small role="status">{status}</small>
+              <div className="row">
+                <button disabled={busy} onClick={() => minimize(true)}>
+                  Continue in background
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm("Skip this file and discard its draft?"))
+                      update((list) => list.slice(1));
+                  }}
+                >
+                  Skip file
+                </button>
+                {file.type.startsWith("image/") && (
+                  <button onClick={() => rotate((rotation + 90) % 360)}>
+                    Rotate preview
+                  </button>
+                )}
+              </div>
+              <small>
+                Keep this tab open. Review and add each draft separately.
+              </small>
+            </>
+          )}
+          {file &&
+            image &&
+            (file.type.startsWith("image/") ? (
+              <a href={image} target="_blank" rel="noreferrer">
+                <img
+                  style={{
+                    transform: "rotate(" + rotation + "deg)",
+                    width: "100%",
+                    height: 260,
+                    objectFit: "contain",
+                    maxWidth: rotation % 180 ? 260 : 500,
+                  }}
+                  className="mx-auto rounded-lg"
+                  src={image}
+                  alt={"Original " + title}
+                />
+                <small>Open full image</small>
+              </a>
+            ) : (
+              <a href={image} target="_blank" rel="noreferrer">
+                View original PDF
+              </a>
+            ))}
+          {notice}
+          {busy && <div role="status">Saving your record…</div>}
+          {file &&
+            !draft &&
+            (current.error ? (
+              <div>
+                <p role="alert">{current.error}</p>
+                <button
+                  onClick={() => update((list) => [{ file }, ...list.slice(1)])}
+                >
+                  Retry extraction
+                </button>
+              </div>
+            ) : (
+              <div role="status">Extracting details with Gemini…</div>
+            ))}
+          {draft && file && (
+            <form
+              key={jobs.length}
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                run(async () => {
+                  await api(
+                    "addDocument",
+                    {
+                      profileId,
+                      kind,
+                      ...draft,
+                      ...additions(form),
+                      localTime: form.get("date"),
+                      date: new Date(String(form.get("date"))).toISOString(),
+                      data: Object.fromEntries(
+                        [...fields[kind], "Medicine use"].map((key) => [
+                          key,
+                          form.get(key) ?? "",
+                        ]),
+                      ),
+                    },
+                    file,
+                  );
+                  if (jobs.length === 1) await done();
+                  else {
+                    update((list) => list.slice(1));
+                    document.querySelector("dialog[open]")?.scrollTo(0, 0);
+                  }
+                });
+              }}
+            >
+              <h3>Review extracted details</h3>
+              <div className="panel bg-amber-50">
+                <strong>AI draft • Check against the original</strong>
+                <p>
+                  {data.Uncertainty ||
+                    "Check for missing or misread information."}
+                </p>
+                <details>
+                  <summary>Original transcription</summary>
+                  <p>{data.OCR}</p>
+                </details>
+              </div>
+              <label>
+                Document date and time
+                <input
+                  type="datetime-local"
+                  name="date"
+                  required
+                  defaultValue={date || local(new Date().toISOString())}
+                />
+                {!date && (
+                  <small>
+                    Document date unclear. The upload time is shown as a
+                    fallback.
+                  </small>
+                )}
+              </label>
+              <RecordFields kind={kind} data={data} />
+              <ItemEditor kind={kind} data={data} />
+              <VisitSelect kind={kind} visits={visits} />
+              <p>
+                By clicking Add, you confirm that you reviewed these details.
+              </p>
+              <div className="row">
+                <button disabled={busy} type="button" onClick={discard}>
+                  Cancel
+                </button>
+                <button disabled={busy} className="primary" type="submit">
+                  Add
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Modal>
+    </>
   );
+}
+
+async function photo(file: File) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(Error("Image conversion failed"))),
+        "image/jpeg",
+        0.92,
+      ),
+    );
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", {
+      type: "image/jpeg",
+    });
+  } finally {
+    bitmap.close();
+  }
 }

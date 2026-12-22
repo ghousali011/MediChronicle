@@ -1,3 +1,4 @@
+import { clock, reminderDue } from "../lib/clock";
 import { useState } from "react";
 import { Bell, CalendarCheck, Stethoscope, Activity } from "lucide-react";
 import {
@@ -57,7 +58,13 @@ export default function CarePlan({
         (checkDate(e) || e.data.Category === "Symptom" || e.data["Check-ins"]),
     )
     .sort((a, b) => (checkDate(a) || "z").localeCompare(checkDate(b) || "z"));
-  function schedule(data: Data = {}, day = today, existing?: Data) {
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = item?.data.zone || (item?.existing ? "UTC" : deviceZone);
+  function schedule(
+    data: Data = {},
+    day = clock(deviceZone).day,
+    existing?: Data,
+  ) {
     choose(data.type || "Personal");
     open({ data, day, existing });
   }
@@ -72,7 +79,7 @@ export default function CarePlan({
   return (
     <div className="stack carePlan">
       <div className="spread">
-        <p>Check-ins and reminders for this profile · Dates in UTC</p>
+        <p>Check-ins and reminders for this profile</p>
         <button className="primary" onClick={() => schedule()}>
           <Bell size={17} />
           Add reminder
@@ -159,12 +166,13 @@ export default function CarePlan({
               <div className="stack line" key={r.id}>
                 <strong>{r.data.title}</strong>
                 <small>
-                  {r.data.type} · {r.date.slice(0, 10)}{" "}
+                  {r.data.type} · {r.date.slice(0, 10)} {r.data.time}{" "}
+                  {r.data.zone || "UTC"}{" "}
                   {r.data.until && " · Daily through " + r.data.until} ·{" "}
                   {r.data.email ? "Email " + r.status : "In app"}
                 </small>
                 <div className="row">
-                  {r.date.slice(0, 10) <= today && (
+                  {reminderDue(r.date.slice(0, 10), r.data) && (
                     <button
                       disabled={busy}
                       onClick={() =>
@@ -391,6 +399,8 @@ export default function CarePlan({
                   data: {
                     type,
                     title: f.get("title"),
+                    time: f.get("time"),
+                    zone,
                     email: f.has("email"),
                     confirmed: f.has("confirmed"),
                     until: f.get("until") || undefined,
@@ -417,28 +427,39 @@ export default function CarePlan({
                 />
               </label>
               <label>
-                Date (UTC)
+                Date ({zone})
                 <input
                   name="day"
                   required
                   type="date"
-                  min={today}
-                  defaultValue={item.day}
+                  min={clock(zone).day}
+                  defaultValue={
+                    item.day < clock(zone).day ? clock(zone).day : item.day
+                  }
+                />
+              </label>
+              <label>
+                Time ({zone})
+                <input
+                  type="time"
+                  required
+                  name="time"
+                  defaultValue={item.data.time || "08:00"}
                 />
               </label>
               <label>
                 Repeat daily through (optional)
                 <input
                   type="date"
-                  min={today}
+                  min={clock(zone).day}
                   name="until"
                   defaultValue={item.data.until}
                 />
               </label>
               <small>
                 Daily emails repeat through the end date. Mark Done to advance
-                the checklist to tomorrow. This is a daily checklist, not a
-                timed alarm.
+                the checklist to tomorrow. In-app alerts update while this page
+                is open.
               </small>
               {type === "Medication" && (
                 <label className="row">
@@ -458,7 +479,7 @@ export default function CarePlan({
               </label>
               <small>
                 {content.emailReady
-                  ? "Daily email run around 08:00 UTC. Messages contain no health details."
+                  ? "Email depends on scheduler frequency and may arrive late. Messages contain no health details."
                   : "Email delivery is not configured. In-app reminders still work."}
               </small>
               {notice}

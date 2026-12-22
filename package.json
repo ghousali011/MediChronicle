@@ -29,6 +29,7 @@
     "@prisma/client": "^7.10.1",
     "@tailwindcss/postcss": "^4.3.5",
     "dotenv": "^18.0.10",
+    "fflate": "^0.8.4",
     "lucide-react": "^1.94.0",
     "next": "^16.5.3",
     "nodemailer": "^10.6.10",

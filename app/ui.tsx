@@ -106,15 +106,18 @@ export function Trace() {
 }
 export function Modal({
   children,
+  hidden = false,
   close,
 }: {
   children: ReactNode;
+  hidden?: boolean;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+    if (hidden) ref.current?.close();
+    else ref.current?.showModal();
+  }, [hidden]);
   return (
     <dialog
       ref={ref}

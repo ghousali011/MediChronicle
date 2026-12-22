@@ -1,4 +1,7 @@
 "use client";
+import { Archive, Medicines } from "./patient-tools";
+import { clock, reminderDue } from "../lib/clock";
+import { Bell } from "lucide-react";
 import { RecordActivity } from "./activity";
 import { matchesHistory } from "../lib/companion";
 import { useEffect, useState } from "react";
@@ -75,11 +78,36 @@ export default function Page() {
     [profile, select] = useState<Data>(),
     [content, load] = useState<Data>(),
     [tab, change] = useState(0),
-    [editor, edit] = useState<Data>(),
+    [alerts, notify] = useState(false),
+    [now, tick] = useState(() => new Date()),
+    [editor, setEditor] = useState<Data>(),
     [query, search] = useState(""),
     [filter, filterBy] = useState(""),
     [focus, show] = useState("");
   const { run, notice, busy, set } = useTask();
+  function edit(next?: Data) {
+    if (editor && next) {
+      set(
+        "Finish or discard the current upload before opening another editor.",
+      );
+      window.scrollTo(0, 0);
+      return;
+    }
+    setEditor(next);
+  }
+  useEffect(() => {
+    if ("serviceWorker" in navigator)
+      navigator.serviceWorker
+        .register("/sw.js")
+        .catch(() => console.warn("Offline page unavailable"));
+    const timer = setInterval(() => tick(new Date()), 15000);
+    const wake = () => tick(new Date());
+    window.addEventListener("focus", wake);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", wake);
+    };
+  }, []);
   async function refresh(id?: string) {
     const { profiles } = await api("home");
     const p =
@@ -162,12 +190,16 @@ export default function Page() {
       : Boolean(e.data["Follow-up"]) &&
         e.data["Follow-up status"] !== "Completed",
   );
-  const due = content.reminders.filter(
-    (r: Data) => r.date.slice(0, 10) <= dayKey(),
+  const due = content.reminders.filter((r: Data) =>
+    reminderDue(r.date.slice(0, 10), r.data, now),
   );
   const checkIns = reminders.filter(
     (r) => checkDate(r) && checkDate(r) <= dayKey(),
   );
+  const follow = reminders.filter(
+    (e) => e.kind !== "Memory" && e.data["Follow-up"] <= today,
+  );
+  const count = due.length + checkIns.length + follow.length;
   const navigation = (
     <nav>
       {tabs.map((t, i) => {
@@ -175,6 +207,7 @@ export default function Page() {
         return (
           <button
             key={t}
+            aria-current={tab === i ? "page" : undefined}
             className={tab === i ? "selected" : ""}
             onClick={() => go(i)}
           >
@@ -207,6 +240,7 @@ export default function Page() {
           return (
             <button
               key={i}
+              aria-current={tab === i ? "page" : undefined}
               className={tab === i ? "selected" : ""}
               onClick={() => go(i)}
             >
@@ -232,10 +266,18 @@ export default function Page() {
             <h2>{tabs[tab]}</h2>
           </div>
           <div className="row">
+            <button
+              className="bellButton"
+              aria-label={"Notifications · " + count + " due"}
+              onClick={() => notify(true)}
+            >
+              <Bell size={18} />
+              {count}
+            </button>
             <select
               aria-label="Current profile"
               style={{ width: "auto", maxWidth: 210 }}
-              disabled={busy}
+              disabled={busy || !!editor}
               value={profileId}
               onChange={(e) => {
                 const id = e.target.value;
@@ -265,6 +307,94 @@ export default function Page() {
           </div>
         </header>
         {notice}
+        {alerts && (
+          <Modal close={() => notify(false)}>
+            <div className="stack">
+              <h2>Notifications</h2>
+              <small>
+                {profile.data.Name} · {count} due
+              </small>
+              {!count && <p>Nothing due right now.</p>}
+              {due.map((r: Data) => (
+                <div className="panel spread" key={r.id}>
+                  <strong>{r.data.title}</strong>
+                  <small>
+                    {r.date.slice(0, 10)} {r.data.time} {r.data.zone || "UTC"}
+                  </small>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await api("completeReminder", {
+                          profileId,
+                          id: r.id,
+                          version: r.version,
+                        });
+                        await refresh();
+                      })
+                    }
+                  >
+                    Done
+                  </button>
+                </div>
+              ))}
+              {due.length > 0 && (
+                <small>Done clears the reminder without logging a dose.</small>
+              )}
+              {checkIns.map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() => {
+                    notify(false);
+                    go(10);
+                  }}
+                >
+                  Symptom check-in · {checkDate(e)}
+                </button>
+              ))}
+              {follow.map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() => {
+                    notify(false);
+                    go(2, e.id);
+                  }}
+                >
+                  Follow-up · {e.data.Doctor || e.kind} · {e.data["Follow-up"]}
+                </button>
+              ))}
+              <h3>Scheduled reminders</h3>
+              {content.reminders
+                .filter(
+                  (r: Data) =>
+                    !due.includes(r) &&
+                    (!r.data.until ||
+                      r.data.until >= clock(r.data.zone, now).day),
+                )
+                .slice()
+                .reverse()
+                .map((r: Data) => (
+                  <p key={r.id}>
+                    {r.data.title} ·{" "}
+                    {r.data.until
+                      ? "Daily through " + r.data.until
+                      : r.date.slice(0, 10)}{" "}
+                    {r.data.time} {r.data.zone || "UTC"}
+                  </p>
+                ))}
+              <button
+                className="primary"
+                onClick={() => {
+                  notify(false);
+                  go(10);
+                }}
+              >
+                Manage reminders
+              </button>
+              {notice}
+            </div>
+          </Modal>
+        )}
         {editor && (
           <Editor
             visits={subset("Visit")}
@@ -284,12 +414,22 @@ export default function Page() {
         )}
         {tab === 0 && (
           <>
-            <section className="hero stack">
+            <section className="hero stack patientWelcome">
               <Trace />
-              <span className="eyebrow">Health overview</span>
+              <span className="eyebrow">
+                {now.toLocaleDateString(undefined, {
+                  weekday: "long",
+                  month: "long",
+                  day: "numeric",
+                })}
+              </span>
               <h1>Welcome, {user.name.split(" ")[0]}</h1>
               <p>Viewing the health history of {profile.data.Name}</p>
               <div className="row dashboardActions">
+                <button onClick={() => notify(true)}>
+                  <Bell size={18} />
+                  {count ? count + " due for review" : "View notifications"}
+                </button>
                 <button onClick={() => add("Visit")}>
                   <Plus size={18} />
                   Add medical visit
@@ -300,6 +440,26 @@ export default function Page() {
                 </button>
               </div>
             </section>
+
+            <div className="quickGrid">
+              {[
+                "Upload prescription",
+                "Upload lab report",
+                "Log medicine taken",
+                "Ask AI",
+              ].map((v, i) => {
+                const Icon = icons[i + 4];
+                return (
+                  <button
+                    key={v}
+                    onClick={() => (i === 3 ? go(7) : add(types[i + 4]))}
+                  >
+                    <Icon size={18} />
+                    {v}
+                  </button>
+                );
+              })}
+            </div>
             <div className="cards">
               {[3, 4, 5, 6].map((i) => {
                 const Icon = icons[i];
@@ -348,7 +508,9 @@ export default function Page() {
                   </strong>
                   {due.slice(0, 3).map((r: Data) => (
                     <button key={r.id} onClick={() => go(10)}>
-                      {r.data.title} · {r.date.slice(0, 10)}
+                      {r.data.title} ·{" "}
+                      {r.data.until ? "Daily" : r.date.slice(0, 10)}{" "}
+                      {r.data.time} {r.data.zone || "UTC"}
                     </button>
                   ))}
                 </>
@@ -364,26 +526,6 @@ export default function Page() {
               records={records}
               show={(e) => go(2, e.id)}
             />
-            <h3>Quick actions</h3>
-            <div className="row">
-              {[
-                "Upload prescription",
-                "Upload lab report",
-                "Log medicine taken",
-                "Ask AI",
-              ].map((v, i) => {
-                const Icon = icons[i + 4];
-                return (
-                  <button
-                    key={v}
-                    onClick={() => (i === 3 ? go(7) : add(types[i + 4]))}
-                  >
-                    <Icon size={18} />
-                    {v}
-                  </button>
-                );
-              })}
-            </div>
             <div className="grid2">
               <section className="panel stack">
                 <div className="spread">
@@ -520,29 +662,7 @@ export default function Page() {
               <LabTrends records={list} show={(e) => go(2, e.id)} />
             )}
             {tab === 6 && (
-              <section className="panel stack">
-                <h3>Individual medicines</h3>
-                {list.flatMap((e) =>
-                  (e.items || []).map((m: Data, i: number) => (
-                    <button
-                      className="spread"
-                      key={e.id + i}
-                      onClick={() => edit(e)}
-                    >
-                      <strong>
-                        {m.name} {m.strength}
-                      </strong>
-                      <small>
-                        {e.date.slice(0, 10)} · {m.use}
-                      </small>
-                    </button>
-                  )),
-                )}
-                <small>
-                  Edit a prescription to review usage dates, effects and
-                  reactions per medicine.
-                </small>
-              </section>
+              <Medicines key={profileId} entries={list} edit={edit} />
             )}
             {tab === 6 && (
               <p>
@@ -685,12 +805,16 @@ export default function Page() {
             >
               Export all profiles and records (JSON)
             </button>
-            <p>Download original files separately from the timeline.</p>
+            <Archive />
+            <small>
+              To install MediChronicle, choose Install app or Add to Home Screen
+              in your browser menu. Medical records require a connection.
+            </small>
             {["deleteProfile", "deleteAccount"].map((a, i) => (
               <button
                 key={a}
                 className="danger"
-                disabled={!i && profiles.length < 2}
+                disabled={!!editor || (!i && profiles.length < 2)}
                 onClick={() => deleting(a)}
               >
                 {i ? "Delete account and all data" : "Delete selected profile"}
