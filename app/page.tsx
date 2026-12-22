@@ -5,7 +5,7 @@ import { clock, reminderDue } from "../lib/clock";
 import { Bell } from "lucide-react";
 import { RecordActivity } from "./activity";
 import { matchesHistory } from "../lib/companion";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   CalendarCheck,
   LayoutDashboard,
@@ -109,14 +109,26 @@ export default function Page() {
       window.removeEventListener("focus", wake);
     };
   }, []);
+  // A request from an old chat must never switch a family profile back.
+  const requested = useRef<string | undefined>(undefined);
   async function refresh(id?: string) {
-    const { profiles } = await api("home");
-    const p =
-      profiles.find((p: Data) => p.id === (id || profile?.id)) || profiles[0];
-    const next = await api("list", { profileId: p.id });
-    save(profiles);
-    select(p);
-    load(next);
+    const target = id || profile?.id;
+    if (!id && requested.current && target !== requested.current) return;
+    requested.current = target;
+    try {
+      const { profiles } = await api("home");
+      const p =
+        profiles.find((p: Data) => p.id === (id || profile?.id)) || profiles[0];
+      const next = await api("list", { profileId: p.id });
+      if (requested.current !== target) return;
+      requested.current = p.id;
+      save(profiles);
+      select(p);
+      load(next);
+    } catch (error) {
+      if (requested.current === target) requested.current = profile?.id;
+      throw error;
+    }
   }
   useEffect(() => {
     run(async () => {

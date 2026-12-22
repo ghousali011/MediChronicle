@@ -232,3 +232,7 @@ In Lab reports, select a test and a window ending on the latest matching result.
 - Supported devices offer a rear-camera file picker. Rotation only changes the preview. Optional JPEG resizing changes the stored file and may remove fine detail. Keep it off to retain the original.
 - Settings offers a complete ZIP containing all family profiles, records, reminders, conversations, revision history and linked attachments. The archive is assembled in browser memory and is unencrypted. Use a trusted device with enough free memory for large histories.
 - Use the browser install menu over HTTPS to install MediChronicle. The service worker caches only a generic offline page. Private data and APIs require network access.
+
+## Phase 10 · Production readiness
+
+See [the release review](READINESS.md) for CI, browser checks, migration verification, recovery drills and outstanding launch requirements.

@@ -6,13 +6,13 @@ export function urgentWarning(text: string) {
     .replace(/[’']/g, "")
     .replace(/\s+/g, " ");
   if (
-    /سانس (نہیں|نہ) آ|سینے میں (شدید )?درد|خودکشی|بے ہوش|خون نہیں رک|سانس لینے میں دشواری/.test(
+    /سانس (نہیں|نہ) آ|دل کا دورہ|اچانک شدید سر درد|چہرے کا ایک حصہ لٹک|گلا بند ہو|سینے میں (شدید )?درد|خودکشی|بے ہوش|خون نہیں رک|سانس لینے میں دشواری/.test(
       normalized,
     )
   )
     return "اگر یہ ابھی ہو رہا ہے یا ابھی ہوا ہے تو فوراً مقامی ایمرجنسی سروس کو کال کریں۔ کسی کو اپنے ساتھ رکھیں۔ خود گاڑی نہ چلائیں اور جواب کا انتظار نہ کریں۔";
   if (
-    /\b((?:saans|sans) (?:nahi|nhi|nai) (?:aa|a) (?:rahi|rhi)|seenay (?:me|mein) dard|khudkushi|not breathing|gasping for air|unable to breathe|cannot catch my breath|lips turning blue|coughing up blood|vomiting blood|cant move one side|trouble speaking|throat (?:is )?closing|cant breathe|cannot breathe|struggling to breathe|difficulty breathing|trouble breathing|shortness of breath|chest (pain|pressure|tightness)|face droop(?:ing)?|slurred speech|sudden (?:weakness|numbness)|one[- ]sided weakness|worst headache|thunderclap headache|sudden severe headache|unconscious|unresponsive|severe bleeding|overdos(?:e|ed)|kill myself|end my life|suicidal|saans nahi aa rahi|seene mein dard)\b/.test(
+    /\b((?:saans|sans) (?:nahi|nhi|nai) (?:aa|a) (?:rahi|rhi)|(?:seenay|seene|sine) (?:me|mein|mai|main) (?:bohat |shadeed )?dard|khudkushi|cardiac arrest|heart attack|pain in (?:my |the )?chest|chest hurts|severe chest discomfort|throat (?:is )?swelling|tongue (?:is )?swelling|unable to speak|cant speak|passed out|cannot move one side|seizure right now|want to die|thinking (?:about|of) suicide|not breathing|gasping for air|unable to breathe|cannot catch my breath|lips turning blue|coughing up blood|vomiting blood|cant move one side|trouble speaking|throat (?:is )?closing|cant breathe|cannot breathe|struggling to breathe|difficulty breathing|trouble breathing|shortness of breath|chest (pain|pressure|tightness)|face droop(?:ing)?|slurred speech|sudden (?:weakness|numbness)|one[- ]sided weakness|worst headache|thunderclap headache|sudden severe headache|unconscious|unresponsive|severe bleeding|overdos(?:e|ed)|kill myself|end my life|suicidal|saans nahi aa rahi|seene mein dard)\b/.test(
       normalized,
     )
   )

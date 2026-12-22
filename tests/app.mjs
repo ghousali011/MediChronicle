@@ -5,7 +5,7 @@ import "dotenv/config";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,6 +14,7 @@ import {
   rmSync,
   existsSync,
   readFileSync,
+  readdirSync,
 } from "node:fs";
 import { Client } from "pg";
 import { setTimeout as delay } from "node:timers/promises";
@@ -127,6 +128,38 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     R2_ACCESS_KEY_ID: "test",
     R2_SECRET_ACCESS_KEY: "test",
   };
+  await t.test(
+    "read-only migration verifier accepts matching ledger and rejects drift",
+    async () => {
+      // The integration suite applies SQL directly. This isolated fixture exercises ledger checks.
+      await sql.query(
+        'CREATE TABLE "_prisma_migrations"(migration_name text,checksum text, finished_at timestamptz,rolled_back_at timestamptz)',
+      );
+      for (const name of readdirSync("prisma/migrations").filter((n) =>
+        /^\d+_/.test(n),
+      )) {
+        const checksum = createHash("sha256")
+          .update(readFileSync("prisma/migrations/" + name + "/migration.sql"))
+          .digest("hex");
+        await sql.query(
+          'INSERT INTO "_prisma_migrations" VALUES ($1,$2,now(),null)',
+          [name, checksum],
+        );
+      }
+      const verify = () =>
+        execFileSync(process.execPath, ["scripts/verify-migrations.mjs"], {
+          env,
+          stdio: "pipe",
+          timeout: 15000,
+        });
+      assert.match(verify().toString(), /Verified migration ledger/);
+      await sql.query('UPDATE "_prisma_migrations" SET checksum=$1', [
+        "invalid",
+      ]);
+      assert.throws(verify);
+      await sql.query('DROP TABLE "_prisma_migrations"');
+    },
+  );
   const server = spawn(
     process.execPath,
     [
@@ -282,6 +315,17 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       await client("login", { ...person, password });
     },
   );
+  if (process.env.BROWSER_E2E === "1")
+    await t.test(
+      "browser registration, visit, chat, revocation, profile isolation and logout",
+      async () => {
+        const { walkthrough } = await import("./browser/account.mjs");
+        const person = user();
+        await walkthrough(origin, person, () =>
+          emailToken(person.email, "verify"),
+        );
+      },
+    );
   await register(a, first);
   await register(b, second);
   await register(admin, staff);
@@ -1624,7 +1668,27 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
           ids: rows.map((r) => r.id),
         })
       ).url.split("#")[1];
-      assert.equal((await guest("shared", { token })).records.length, 1001);
+      const start = performance.now();
+      const simultaneous = await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          const result = await guest("shared", { token });
+          assert.equal(result.records.length, 1001);
+          return result.snapshot;
+        }),
+      );
+      assert.equal(new Set(simultaneous).size, 1);
+      const elapsed = Math.round(performance.now() - start);
+      t.diagnostic(
+        "Four concurrent authorized 1,001-record reads finished in " +
+          elapsed +
+          " ms",
+      );
+      assert.ok(
+        elapsed < 15000,
+        "Large history exceeded 15-second local regression budget",
+      );
+      await a("revokeAll", { profileId: family });
+      await guest("shared", { token }, 410);
       const patient = session();
       await register(patient, user());
       const pid = (await patient("home")).profiles[0].id;
