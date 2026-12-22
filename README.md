@@ -179,3 +179,12 @@ Open **Clinical review** on a shared link with records to search the shared hist
 To enable **Handover**, create a new link and explicitly select clinical handover and printing. **Select all** leaves this permission and personal memories unchanged. Private patient conversations stay private. Patients can share individual saved memories.
 
 The report works without AI. Allow summaries as well to enable **Draft AI handover**. Review the draft before printing or saving a PDF. The app checks access again when printing. Revoking a link cannot withdraw saved copies.
+
+### Phase 7 · Context and evidence
+
+- Patient and shared record search recognize a curated set of English, Roman Urdu and Urdu terms. Matching runs locally and can miss synonyms. A related search result does not establish a diagnosis.
+- Explicit requests such as “Show my latest lab report” select all reports tied on the latest visible record day. The same rule applies to prescriptions and visits. Other questions and summaries retain the full authorized record set, including older records across batches. The count shows context coverage, not how many records support a claim.
+- Questions include up to eight recent exchanges and a rolling selection of up to five older user questions (3,200 characters) from that thread. Doctor chat context comes from the open shared session. Patient chats stay private. Reviewed memory entries remain subject to sharing permissions.
+- Citation checks validate source numbers against supplied evidence. They cannot verify the clinical accuracy of a claim. Up to five review notices identify differing structured lab values with matching collection day, analyte, specimen and unit. Repeat measurements can legitimately differ.
+- A cited patient summary can be reused for 15 minutes from generation, within the same UTC day, profile, clinical record versions and settings. A reused summary offers a fresh generation button. Deleting the original conversation removes its cache entry. Summary reuse still requires AI consent and counts toward request throttling.
+- When Groq is unavailable and a Gemini summary route fails with a service error, another configured ready Gemini route may be tried within the request deadline. Standard provider charges apply to retries.

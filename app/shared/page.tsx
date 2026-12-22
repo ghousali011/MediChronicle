@@ -1,4 +1,6 @@
 "use client";
+import { matchesHistory, earlierQuestions } from "../../lib/companion";
+import { ContextInfo } from "../context-info";
 import { useEffect, useRef, useState } from "react";
 import {
   Clock,
@@ -266,10 +268,16 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
     window.scrollTo(0, 0);
   }
   const matches = (e: Data, q: string) =>
-    [labels[category(e)], e.kind, day(e), e.status, ...Object.values(e.data)]
-      .join(" ")
-      .toLowerCase()
-      .includes(q.trim().toLowerCase());
+    matchesHistory(
+      [
+        labels[category(e)],
+        e.kind,
+        day(e),
+        e.status,
+        ...Object.values(e.data),
+      ].join(" "),
+      q,
+    );
   const items = records.filter((e) => category(e) === tab);
   const filtered = items.filter(
     (e) =>
@@ -323,6 +331,7 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
     return (
       <div className="stack">
         <p>{r.answer}</p>
+        <ContextInfo reply={r} />
         <div className="row">
           {r.sources.map((n: number) => (
             <button key={n} onClick={() => show(records[n - 1])}>
@@ -341,6 +350,10 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
         snapshot,
         question,
         focus: modes[index],
+        earlier: earlierQuestions(
+          question,
+          conversation.slice(0, -8).map((r) => r.question),
+        ),
         history: conversation.slice(-8).map((r) => ({
           question: r.question,
           answer: r.answer.slice(0, 3000),

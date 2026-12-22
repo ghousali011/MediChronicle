@@ -1,4 +1,5 @@
 "use client";
+import { matchesHistory } from "../lib/companion";
 import { useEffect, useState } from "react";
 import {
   CalendarCheck,
@@ -136,9 +137,7 @@ export default function Page() {
     (e) =>
       (!focus || focus === e.id) &&
       (!filter || e.kind === filter) &&
-      JSON.stringify([e.data, e.date, e.kind])
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+      matchesHistory(JSON.stringify([e.data, e.date, e.kind]), query),
   );
   function erase(e: Data) {
     if (

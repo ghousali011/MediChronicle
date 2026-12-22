@@ -56,19 +56,20 @@ export function terms(text: string) {
 
 // Concept tags aid retrieval only. They are never supplied as medical facts.
 const concepts: Record<string, RegExp> = {
-  headache: /headache|head pain|sar (?:mein |ka )?dard|سر درد/i,
+  headache:
+    /headache|head pain|sar (?:mein |ka )?dard|sir dard|سر میں درد|سر درد/i,
   throat:
     /sore throat|throat pain|pharyngitis|gal[ae] (?:mein )?dard|گلے میں درد/i,
-  paracetamol: /panadol|paracetamol|acetaminophen/i,
-  fever: /fever|bukhar|بخار/i,
-  glucose: /diabet|blood sugar|glucose|hba1c|شوگر/i,
-  pressure: /hypertension|blood pressure|\bbp\b/i,
+  paracetamol: /panadol|paracetamol|acetaminophen|پیناڈول|پیراسیٹامول/i,
+  fever: /fever|bukhar|bukhaar|بخار/i,
+  glucose: /diabet(?:es|ic)?|sugar|blood sugar|glucose|hba1c|شوگر/i,
+  pressure: /hypertension|blood pressure|بلڈ پریشر|\bbp\b/i,
   reaction: /allerg|reaction|side effect|adverse/i,
-  respiratory: /breath|asthma|wheez|saans/i,
+  respiratory: /breath|asthma|wheez|saans|سانس|دمہ/i,
   gastric: /gastric|stomach|abdominal|pait (?:mein )?dard/i,
-  dizziness: /dizz|vertigo|lightheaded|chakkar/i,
+  dizziness: /dizz|vertigo|lightheaded|chakkar|چکر/i,
   medication: /medicin|medication|tablet|dose|dawai|prescri/i,
-  sleep: /sleep|insomnia|neend/i,
+  sleep: /sleep|insomnia|neend|نیند/i,
 };
 const stop = new Set(
   "what where when why did does had have has how about any can could should with and the this that from was were are you your for now again earlier before previous records record remember tell last time after today more like other some been having please".split(
@@ -127,4 +128,42 @@ export function relevantMessages(
     })
     .slice(0, 8)
     .map(({ date, message }) => ({ date, message }));
+}
+
+// Require the remaining terms too, so a qualifier such as a date isn't lost.
+export function matchesHistory(text: string, query: string) {
+  const q = query.trim().toLowerCase();
+  if (text.toLowerCase().includes(q)) return true;
+  const tags = conceptsFor(q);
+  if (!tags.length) return false;
+  let rest = q;
+  for (const tag of tags) {
+    if (!concepts[tag].test(text)) return false;
+    rest = rest.replace(concepts[tag], "");
+  }
+  const tokens = terms(text);
+  return [...terms(rest)].every((w) => tokens.has(w));
+}
+
+// Extractive rolling context. Keep quotes intact and in chronological order.
+export function earlierQuestions(question: string, older: string[]) {
+  const relevant = relevantMessages(
+    question,
+    older.map((message, i) => ({ message, date: new Date(i) })),
+  );
+  const chosen = new Set<number>();
+  let budget = 3200;
+  for (const i of [
+    0,
+    ...relevant.map((r) => +r.date),
+    older.length - 1,
+    older.length - 2,
+  ]) {
+    const s = older[i];
+    if (!s || chosen.has(i) || s.length > budget) continue;
+    chosen.add(i);
+    budget -= s.length;
+    if (chosen.size === 5) break;
+  }
+  return [...chosen].sort((a, b) => a - b).map((i) => older[i]);
 }

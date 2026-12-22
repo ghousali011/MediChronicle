@@ -143,6 +143,32 @@ global.fetch = async (url, options) => {
       ],
     });
   }
+  if (body.includes("phase-seven trend")) {
+    const { input } = JSON.parse(JSON.parse(body).contents[0].parts[0].text);
+    if (
+      input.earlier?.[0] !== "Show my latest lab report" ||
+      input.history.length !== 8 ||
+      input.records.length !== 2
+    )
+      return Response.json({}, { status: 400 });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  answer: "Review [1, 2, 999]",
+                  sources: [],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  }
   if (body.includes("private-marker"))
     return Response.json({}, { status: 400 });
   if (

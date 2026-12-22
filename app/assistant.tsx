@@ -1,3 +1,4 @@
+import { ContextInfo } from "./context-info";
 import {
   memoryDraft,
   localResponse,
@@ -97,7 +98,7 @@ export default function Assistant({
     select(key);
     write("");
   }
-  function ask(question: string, summary = false) {
+  function ask(question: string, summary = false, refresh = false) {
     if (busy || !question.trim()) return;
     const remote = summary || !localResponse(question.trim());
     if (!authorized && remote) {
@@ -116,6 +117,7 @@ export default function Assistant({
         thread: active || undefined,
         question,
         summary,
+        refresh,
         recall,
       });
       await reload();
@@ -342,6 +344,17 @@ export default function Assistant({
               <article className="stack" key={id}>
                 <strong>{d.question}</strong>
                 <p>{d.answer}</p>
+                <ContextInfo reply={d} />
+                {d.contextInfo?.cached && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      ask("Summarize my medical history", true, true)
+                    }
+                  >
+                    Generate fresh summary
+                  </button>
+                )}
                 <div className="row">
                   {d.recordCount == null && !d.memoryState && (
                     <>
@@ -446,10 +459,11 @@ export default function Assistant({
           </button>
         )}
         <small>
-          Gemini or Groq uses this profile’s health history and up to eight
-          recent exchanges in this chat. This AI can miss urgent symptoms. For
-          emergencies, contact local emergency services immediately. Verify
-          medical decisions with a clinician.
+          Gemini or Groq uses profile details, relevant records, up to eight
+          recent exchanges and up to five older questions from this chat.
+          Unchanged summaries may be reused for 15 minutes. This AI can miss
+          urgent symptoms. For emergencies, contact local emergency services
+          immediately. Verify medical decisions with a clinician.
         </small>
       </section>
     </div>

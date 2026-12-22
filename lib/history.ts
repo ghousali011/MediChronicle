@@ -9,7 +9,8 @@ import {
 import { clinicalModes, handoverPrompt } from "./clinical";
 import { emailReady, reminderAction } from "./reminders";
 import { proposal, suggestion } from "./memory";
-import { relevantMessages } from "./companion";
+import { intent, labDifferences } from "./intelligence";
+import { relevantMessages, earlierQuestions } from "./companion";
 import { localResponse, terms } from "./companion";
 import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
@@ -165,9 +166,31 @@ async function answerHistory(
   doctor: boolean,
   recall: unknown,
   focus?: string,
+  earlier: string[] = [],
 ) {
   const deadline = Date.now() + 95000;
+  const plan =
+    task === "Question"
+      ? intent(question)
+      : { intent: "summary", kind: undefined };
+  const days = records.map((e) => presentation(e).date.slice(0, 10));
+  const latest = plan.kind
+    ? days
+        .filter((_, i) => records[i].kind === plan.kind)
+        .sort()
+        .at(-1)
+    : undefined;
+  const selected = new Set(
+    records.flatMap((e, i) =>
+      !latest || (e.kind === plan.kind && days[i] === latest) ? [i + 1] : [],
+    ),
+  );
   const common = {
+    intent: plan.intent,
+    earlier: earlier.length ? earlier : undefined,
+    scope: latest
+      ? "Only latest " + plan.kind + " by record date"
+      : "Full authorized history",
     today: new Date(),
     question,
     profile: Object.fromEntries(
@@ -187,6 +210,7 @@ async function answerHistory(
   const context: Item[] = [];
   const unique = new Map<string, Item>();
   for (const [index, record] of records.entries()) {
+    if (!selected.has(index + 1)) continue;
     const entry = publicEntry(record, index);
     entry.data = Object.fromEntries(
       Object.entries(entry.data as Record<string, string>).filter(
@@ -196,7 +220,7 @@ async function answerHistory(
     const linked = (
       record as Entry & { encounter?: { visitId: string } | null }
     ).encounter;
-    if (linked && sourceNumbers.has(linked.visitId))
+    if (linked && selected.has(sourceNumbers.get(linked.visitId) ?? 0))
       entry.data["Linked visit source"] = String(
         sourceNumbers.get(linked.visitId),
       );
@@ -243,14 +267,20 @@ async function answerHistory(
       await generate(task, input, undefined, false, doctor, deadline),
     );
     const ids = new Set(allowed);
-    const sources = result.sources.filter((n) => ids.has(n));
-
-    const answer = result.answer.replace(/\[(\d+)\]/g, (match, raw) => {
-      const n = Number(raw);
-      if (!ids.has(n)) return "[unverified citation]";
-      if (!sources.includes(n)) sources.push(n);
-      return match;
-    });
+    const sources = [...new Set(result.sources.filter((n) => ids.has(n)))];
+    const answer = result.answer.replace(
+      /\[(\d+(?:\s*,\s*\d+)*)\]/g,
+      (_, raw: string) =>
+        raw
+          .split(",")
+          .map(Number)
+          .map((n) => {
+            if (!ids.has(n)) return "[unverified citation]";
+            if (!sources.includes(n)) sources.push(n);
+            return "[" + n + "]";
+          })
+          .join(" "),
+    );
     return { ...result, answer, sources };
   }
   let briefs: Brief[] = [];
@@ -279,6 +309,13 @@ async function answerHistory(
     briefs = next;
   }
   return {
+    contextInfo: {
+      scope: common.scope,
+      total: records.length,
+      sent: selected.size,
+      earlier: earlier.length,
+      flags: labDifferences(records, selected),
+    },
     answer: briefs[0].answer,
     sources: briefs[0].sources,
     ...(!doctor && task === "Question" && briefs[0].memory
@@ -335,6 +372,9 @@ async function ask(
     recall,
     doctor && task === "Question"
       ? z.enum(clinicalModes).optional().parse(b.focus)
+      : undefined,
+    task === "Question"
+      ? z.array(z.string().max(1500)).max(5).optional().parse(b.earlier)
       : undefined,
   );
   if (/^(?:unavailable|not available|n\/a)[.! ]*$/i.test(result.answer))
@@ -858,13 +898,51 @@ export async function patient(
     )
       await consent("chat");
     else await throttle("localReply" + owner, 30);
-    const result = await ask(
-      { ...b, history },
-      health,
-      clinical,
-      false,
-      recall,
-    );
+    const earlier = !b.summary
+      ? earlierQuestions(
+          String(b.question),
+          messages
+            .slice(8)
+            .reverse()
+            .filter((m) => (m.data as Body).recordCount == null)
+            .map((m) => String((m.data as Body).question)),
+        )
+      : [];
+    // Only the original generation owns a cache key so hits cannot extend its lifetime.
+    const summaryKey =
+      b.summary === true && !b.specialty
+        ? digest(
+            JSON.stringify([
+              "summary-v7",
+              profileId,
+              health,
+              clinical.map((e) => [e.id, e.version]),
+              await settings(),
+              new Date().toISOString().slice(0, 10),
+            ]),
+          )
+        : undefined;
+    const cached =
+      summaryKey && b.refresh !== true
+        ? records.find(
+            (r) =>
+              r.kind === "Chat" &&
+              +r.date > Date.now() - 900000 &&
+              (r.data as Body).summaryKey === summaryKey,
+          )
+        : undefined;
+    const hit = cached
+      ? replySchema
+          .extend({
+            question: z.string(),
+            recordCount: z.number(),
+            contextInfo: z.record(z.string(), z.unknown()),
+          })
+          .parse(cached.data)
+      : undefined;
+    const result = hit
+      ? { ...hit, contextInfo: { ...hit.contextInfo, cached: true } }
+      : await ask({ ...b, history, earlier }, health, clinical, false, recall);
     const { memory, ...reply } = result as typeof result & { memory?: unknown };
     const draft = !b.summary ? suggestion(reply.question, memory) : undefined;
     return db.entry.create({
@@ -874,6 +952,12 @@ export async function patient(
         date: new Date(),
         data: {
           ...reply,
+          ...(summaryKey &&
+          !hit &&
+          result.sources.length &&
+          !result.answer.includes("[unverified citation]")
+            ? { summaryKey }
+            : {}),
           ...(draft ? { draft } : {}),
           thread: b.thread ? threadId() : randomUUID(),
           sourceVersions: result.sources.map((i) => clinical[i - 1].version),

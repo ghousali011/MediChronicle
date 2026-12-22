@@ -1448,6 +1448,61 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "focused retrieval, rolling context, lab review and summary invalidation",
+    async () => {
+      const patient = session();
+      await register(patient, user());
+      const profileId = (await patient("home")).profiles[0].id;
+      const ask = async (question, opts = {}) =>
+        (await patient("ask", { profileId, question, ...opts })).data;
+      for (const value of ["14", "15"])
+        await patient("create", {
+          profileId,
+          kind: "Lab",
+          data: {},
+          date: "2026-01-" + value,
+          items: [
+            {
+              name: "Hb",
+              value,
+              unit: "g/dL",
+              specimen: "Blood",
+              collected: "2026-01-01",
+            },
+          ],
+        });
+      const latest = await ask("Show my latest lab report", {
+        earlier: ["private-marker"],
+      });
+      assert.equal(latest.contextInfo.sent, 1);
+      assert.equal(latest.contextInfo.total, 2);
+      assert.equal(latest.contextInfo.flags.length, 0);
+      const thread = latest.thread;
+      for (let i = 0; i < 8; i++) await ask("hello", { thread });
+      const trend = await ask("phase-seven trend", { thread });
+      assert.equal(trend.contextInfo.earlier, 1);
+      assert.equal(trend.contextInfo.sent, 2);
+      assert.equal(trend.contextInfo.flags.length, 1);
+      assert.deepEqual(trend.sources, [1, 2]);
+      assert.match(trend.answer, /unverified citation/);
+      const summary = () => ask("", { summary: true });
+      const original = await summary();
+      assert.equal(original.recordCount, 2);
+      const before = (await admin("overview")).usage.length;
+      assert.equal((await summary()).contextInfo.cached, true);
+      assert.equal((await admin("overview")).usage.length, before);
+      await patient("create", {
+        profileId,
+        kind: "Visit",
+        date: new Date(),
+        data: { Reason: "review" },
+      });
+      const updated = await summary();
+      assert.equal(updated.recordCount, 3);
+      assert.ok(!updated.contextInfo.cached);
+    },
+  );
+  await t.test(
     "invalid key is disabled and session suspension is enforced",
     async () => {
       await guest("sharedAsk", { ...link, question: "bad key" }, 503);
