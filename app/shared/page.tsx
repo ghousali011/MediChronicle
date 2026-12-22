@@ -10,6 +10,19 @@ import {
   X,
   Plus,
   Files,
+  Cross,
+  House,
+  Pill,
+  FlaskConical,
+  ClipboardList,
+  Users,
+  History,
+  Info,
+  Activity,
+  Zap,
+  Menu,
+  TriangleAlert,
+  Stethoscope,
 } from "lucide-react";
 import { api, Data, Logo, Details, Modal, RecordCard, useTask } from "../ui";
 import { Review, Handover } from "./clinical";
@@ -119,6 +132,68 @@ export default function Shared() {
     );
   return <Portal view={view} seconds={seconds} />;
 }
+const icons: Record<string, typeof Files> = {
+  "": House,
+  Prescription: Pill,
+  Lab: FlaskConical,
+  Review: ClipboardList,
+  Handover: Users,
+  Visit: Stethoscope,
+  Medication: Pill,
+  Allergy: TriangleAlert,
+  Symptom: Activity,
+};
+function ActivityChart({ records }: { records: Data[] }) {
+  const counts = new Map<string, number>();
+  for (const e of records) {
+    const date = day(e);
+    counts.set(date, (counts.get(date) || 0) + 1);
+  }
+  const points = Array.from(counts).slice(0, 6).reverse();
+  const max = Math.max(...points.map(([, n]) => n));
+  const coords = points.map(([, n], i) => [
+    points.length === 1 ? 180 : 32 + (i * 296) / (points.length - 1),
+    115 - (85 * n) / max,
+  ]);
+  return (
+    <section className="panel">
+      <h3>
+        <Activity />
+        Record activity
+      </h3>
+      <small>
+        Shared records per date · {points[0][0]}
+        {points.length > 1 && " to " + points.at(-1)![0]}
+      </small>
+      <svg
+        viewBox="0 0 360 148"
+        role="img"
+        aria-label={points.map(([d, n]) => d + " — " + n).join(", ")}
+      >
+        {[30, 72, 115].map((y) => (
+          <path key={y} d={`M12 ${y}H348`} stroke="#dce7eb" />
+        ))}
+        <polyline
+          points={coords.join(" ")}
+          fill="none"
+          stroke="#009c89"
+          strokeWidth="3"
+        />
+        {coords.map(([x, y], i) => (
+          <g key={i} textAnchor="middle" fontSize="12" fill="currentColor">
+            <circle cx={x} cy={y} r="5" fill="#009c89" />
+            <text x={x} y={y - 11}>
+              {points[i][1]}
+            </text>
+            <text x={x} y="136">
+              {points[i][0].slice(5)}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </section>
+  );
+}
 function Portal({ view, seconds }: { view: Data; seconds: number }) {
   const { data, token, snapshot } = view,
     records: Data[] = view.records;
@@ -161,7 +236,9 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [conversation, chat]);
+  const [menu, toggle] = useState(false);
   function go(k: string, term = "") {
+    toggle(false);
     select(k);
     search("");
     filter(term);
@@ -261,55 +338,85 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
       <Clock size={14} className="inline" /> Read only · {stamp(seconds)} left
     </span>
   );
+  const sections = [
+    ...groups,
+    ...(records.length ? ["Review"] : []),
+    ...(has("Handover") ? ["Handover"] : []),
+  ];
+  const buttons = (quick = false) =>
+    (quick ? sections : ["", ...sections]).map((k) => {
+      const Icon = icons[k] || Files;
+      return (
+        <button
+          key={k}
+          aria-current={tab === k ? "page" : undefined}
+          onClick={() => go(k)}
+        >
+          <Icon size={20} />
+          {labels[k] || (k === "Review" ? "Clinical review" : k || "Overview")}
+        </button>
+      );
+    });
+  const actions = (
+    <>
+      {has("Summary") && (
+        <button
+          onClick={() => {
+            go("");
+            expand(true);
+          }}
+        >
+          <Sparkles size={19} />
+          AI summary
+        </button>
+      )}
+      {has("Questions") && (
+        <button
+          className="ask"
+          onClick={() => {
+            toggle(false);
+            open(true);
+          }}
+        >
+          <MessagesSquare size={20} />
+          Ask AI
+        </button>
+      )}
+    </>
+  );
+  const labs = records.filter((e) => e.kind === "Lab");
   return (
-    <div className={"portal " + (chat ? "withChat" : "")}>
-      <main className="stack">
-        <div className="spread portalTop">
-          <Logo />
-          {clock}
+    <div className={"portal greenPortal " + (chat ? "withChat" : "")}>
+      <div className="rail">
+        <div className="brandLine">
+          <Cross size={32} />
+          MediChronicle
+          <button
+            aria-label="Toggle navigation"
+            aria-expanded={menu}
+            onClick={() => toggle(!menu)}
+          >
+            {menu ? <X /> : <Menu />}
+          </button>
         </div>
-        <section className="hero stack">
-          <div className="spread">
-            <div>
-              <span className="eyebrow">Shared patient history</span>
-              <h1>{data.Name || "Patient overview"}</h1>
-              <p>{demographics(data)}</p>
-            </div>
-            <div className="row">
-              {has("Summary") && (
-                <button
-                  onClick={() => {
-                    go("");
-                    expand(true);
-                  }}
-                >
-                  <Sparkles size={17} />
-                  AI summary
-                </button>
-              )}
-              {has("Questions") && (
-                <button onClick={() => open(true)}>
-                  <MessagesSquare size={17} />
-                  Open AI chat
-                </button>
-              )}
-            </div>
-          </div>
-          {(data.Allergies || data.Conditions) && (
-            <div className="grid2">
-              {data.Allergies && (
-                <div>
-                  <p>Allergies</p>
-                  {data.Allergies}
-                </div>
-              )}
-              {data.Conditions && (
-                <div>
-                  <p>Conditions</p>
-                  {data.Conditions}
-                </div>
-              )}
-            </div>
+        <div
+          role="navigation"
+          aria-label="Shared records"
+          className={menu ? "expanded" : ""}
+        >
+          {buttons()}
+          {actions}
+        </div>
+      </div>
+      <main className="stack">
+        <section className="panel patientBar">
+          <h1>{data.Name || "Patient overview"}</h1>
+          {demographics(data) && <strong>{demographics(data)}</strong>}
+          {clock}
+          {data.Allergies && (
+            <strong className="alertChip">
+              <TriangleAlert size={18} /> Allergies · {data.Allergies}
+            </strong>
           )}
         </section>
         {records.length > 0 && (
@@ -352,27 +459,6 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
             })}
           </section>
         )}
-        <div className="row" role="navigation" aria-label="Shared records">
-          {[
-            "",
-            ...(records.length ? ["Review"] : []),
-            ...(has("Handover") ? ["Handover"] : []),
-            ...groups,
-          ].map((k) => (
-            <button
-              key={k}
-              aria-current={tab === k ? "page" : undefined}
-              className={tab === k ? "primary" : ""}
-              onClick={() => go(k)}
-            >
-              {k === "Review"
-                ? "Clinical review"
-                : k === "Handover"
-                  ? "Handover"
-                  : labels[k] || "Overview"}
-            </button>
-          ))}
-        </div>
         {!chat && !detail && notice}
         {tab === "Review" && records.length ? (
           <Review view={view} show={show} discuss={discuss} />
@@ -428,31 +514,56 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
                 </small>
               </section>
             )}
-            {Object.values(data).some(Boolean) && (
-              <details className="panel">
-                <summary>Shared profile details</summary>
-                <Details data={data} />
-              </details>
-            )}
-            {groups.length > 0 && (
-              <>
-                <div className="cards">
-                  {groups.map((k) => (
-                    <button className="metric" key={k} onClick={() => go(k)}>
-                      <Files size={18} />
-                      {labels[k]}
-                      <strong>
-                        {records.filter((e) => category(e) === k).length}
-                      </strong>
-                    </button>
-                  ))}
-                </div>
+            <div className="clinicalGrid">
+              <div className="stack">
                 <section className="panel">
-                  <h3>Recent activity</h3>
-                  {rows(records.slice(0, 5))}
+                  <h3>
+                    <History />
+                    Recent history
+                  </h3>
+                  {records.length ? (
+                    rows(records.slice(0, 3))
+                  ) : (
+                    <p>No records shared.</p>
+                  )}
                 </section>
-              </>
-            )}
+                {labs.length > 0 && (
+                  <section className="panel">
+                    <h3>
+                      <FlaskConical />
+                      Latest labs
+                    </h3>
+                    {rows(labs.slice(0, 1))}
+                  </section>
+                )}
+                {Object.values(data).some(Boolean) && (
+                  <section className="panel">
+                    <h3>
+                      <Info />
+                      Key details
+                    </h3>
+                    <Details data={data} />
+                  </section>
+                )}
+              </div>
+              <div className="stack">
+                {records.length > 0 && <ActivityChart records={records} />}
+                {(sections.length > 0 ||
+                  has("Summary") ||
+                  has("Questions")) && (
+                  <section className="panel">
+                    <h3>
+                      <Zap />
+                      Quick actions
+                    </h3>
+                    <div className="shortcuts">
+                      {buttons(true)}
+                      {actions}
+                    </div>
+                  </section>
+                )}
+              </div>
+            </div>
           </>
         ) : (
           <section className="panel stack">
