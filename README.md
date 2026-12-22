@@ -4,6 +4,34 @@
 
 A Next.js App Router application for maintaining family health records and granting temporary, read-only access to selected information. Use synthetic data for demonstrations. See [project status](PROJECT_STATUS.md) before deployment.
 
+## Phase 9 · Administration, privacy and security
+
+**Release order** — Take a managed database snapshot and protect an independent copy of document storage. From the Phase 9 checkout run `npm ci` and `npx prisma migrate deploy` against the intended database **before** promoting the application. Migration `005_security` adds Security, Operations, usage provider metadata and time indexes. Plan index creation during low traffic. Keep the existing KEY_SECRET. Verify admin login, permissions, link revocation and the scheduled endpoint in staging.
+
+- **Admin → Security** keeps email MFA mandatory. Add a six-digit TOTP authenticator using your current password and a private QR code. The enrollment expires after five minutes. Wait for a fresh code after confirmation. Enabling or disabling the authenticator revokes other sessions. Keep a secure authenticator backup. Password reset preserves MFA and there is no self-service lost-factor bypass.
+- **Sessions** in patient Settings and admin Security show the current and other active sign-ins. Revoke a specific session or all others. Revocation takes effect on subsequent requests.
+- **Patient Settings** can block patient chat, extraction or shared AI across all profiles. Existing per-request consent checks still apply. Shared AI permission changes invalidate the shared snapshot. Restoring permission allows AI again for links with the relevant scope. Disabling processing cannot recall requests already transmitted. Use Share history to shorten a link or revoke every active link on that profile.
+- **Admin → Operations** shows live counts, scheduler health, pending cleanup, recent delivery failures and provider performance over a selected window. Use Refresh to check again. Readiness reflects configuration and cooldown, without paid model probes. Historical provider labels before migration are Unknown. Attempt counts include retries.
+- **Retention** runs on the authenticated reminder schedule. Expired sessions, pending registration tokens and rate limits are removed automatically. Usage and expired links with their access logs are kept indefinitely by default. The administrator can select 30, 90, 180 or 365 days. Link age is measured from expiry. This policy leaves clinical records, chats, general audits, external logs and operator backups untouched.
+- **Audit logs** filter by actor ID or action and page through events. These database records are operational history and require independent protection for compliance use.
+
+### Encrypted operator recovery
+
+Use a trusted Node 24 host with database and document access. Set BACKUP_KEY only in the recovery environment to an independent 64-character random hex secret. Secure this and the original KEY_SECRET separately from the backup. Keep the archive outside the repository on restricted storage. Pause writes and scheduled jobs for a consistent snapshot. Use a new path under an existing private directory.
+
+```sh
+node scripts/recovery.mjs backup /private/backups/snapshot-01
+node scripts/recovery.mjs verify /private/backups/snapshot-01
+```
+
+Run verification before any restore. Point DATABASE_URL and DB_SCHEMA at a separate, empty destination with the same migrations. Set LOCAL_UPLOAD_DIR to a fresh private directory or configure a new private R2 bucket. Keep the target offline. Restore with the same BACKUP_KEY and KEY_SECRET.
+
+```sh
+RESTORE_EMPTY=yes node scripts/recovery.mjs restore /private/backups/snapshot-01
+```
+
+The tool processes one table at a time in memory. It requires empty application tables and writes attachments without overwriting existing objects. Database inserts are transactional. Storage writes are independent, so use a fresh target after a failed restore. Restored links are revoked. Sessions, registration challenges, throttle counters and pending deletions are excluded. Check files, account permissions, previously deleted records and reminder schedules before enabling access or email. Keep separate infrastructure backups, test recovery periodically and expire old snapshots according to your policy.
+
 ## Phase 6 · Structured medical records
 
 Back up the intended PostgreSQL database, pull the release, install dependencies with `npm ci` and run `npx prisma migrate deploy` before serving the new application. The additive migration `004_clinical_records` creates prescription items, lab observations, visit links and revision snapshots. It leaves old free text intact. No new environment variables are required. During a rolling upgrade, existing history remains readable if the new tables are missing. Apply the migration before editing or exporting records.

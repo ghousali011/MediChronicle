@@ -1,4 +1,6 @@
 "use client";
+import { Security } from "../security";
+import { Operations, Audit } from "./operations";
 import Gemini from "./gemini";
 import { useEffect, useState } from "react";
 import {
@@ -28,6 +30,8 @@ const tabs = [
   "AI usage",
   "Upload settings",
   "Audit logs",
+  "Operations",
+  "Security",
 ];
 const icons = [
   Activity,
@@ -36,6 +40,8 @@ const icons = [
   Brain,
   ChartColumn,
   Settings,
+  ShieldCheck,
+  Activity,
   ShieldCheck,
 ];
 export default function Admin() {
@@ -336,7 +342,10 @@ export default function Admin() {
             <button className="primary">Save limits</button>
           </form>
         )}
-        {[0, 6].includes(tab) &&
+        {tab === 7 && <Operations />}
+        {tab === 8 && <Security admin />}
+        {tab === 6 && <Audit />}
+        {tab === 0 &&
           data.audit.slice(0, tab ? 150 : 6).map((r: Data) => (
             <div className="panel" key={r.id}>
               {date(r.at)} · {r.action}

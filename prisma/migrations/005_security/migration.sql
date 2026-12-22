@@ -1,0 +1,13 @@
+CREATE TABLE "Security" (
+ "owner" TEXT PRIMARY KEY REFERENCES "Account"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+ "totp" TEXT, "lastStep" INTEGER NOT NULL DEFAULT 0,
+ "chat" BOOLEAN NOT NULL DEFAULT true, "document" BOOLEAN NOT NULL DEFAULT true,
+ "sharedAI" BOOLEAN NOT NULL DEFAULT true
+);
+CREATE TABLE "Operations" (
+ "id" INTEGER PRIMARY KEY, "days" INTEGER NOT NULL DEFAULT 0,
+ "checked" TIMESTAMP(3), "failed" INTEGER NOT NULL DEFAULT 0, "removed" INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX "Audit_at_idx" ON "Audit" ("at");
+CREATE INDEX "Usage_at_idx" ON "Usage" ("at");
+ALTER TABLE "Usage" ADD COLUMN "provider" TEXT NOT NULL DEFAULT 'Unknown';

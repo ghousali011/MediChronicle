@@ -397,7 +397,11 @@ export async function shared(action: string, b: Body) {
   };
   const s = await db.share.findFirst({ where, include: { profile: true } });
   check(s, "This share is unavailable or expired", 410);
-  const has = (v: string) => s.scope.includes(v);
+  const allowAI =
+    (await db.security.findUnique({ where: { owner: s.profile.owner } }))
+      ?.sharedAI !== false;
+  const has = (v: string) =>
+    s.scope.includes(v) && (allowAI || !["Questions", "Summary"].includes(v));
   const data = Object.fromEntries(
     Object.entries(s.profile.data as Record<string, string>).filter(([k]) =>
       has(
@@ -423,7 +427,7 @@ export async function shared(action: string, b: Body) {
       select: { version: true },
     });
     const current = digest(
-      JSON.stringify([hash, data, versions.map((e) => e.version)]),
+      JSON.stringify([hash, allowAI, data, versions.map((e) => e.version)]),
     );
     check(
       b.snapshot === undefined || b.snapshot === current,
@@ -435,7 +439,7 @@ export async function shared(action: string, b: Body) {
   const records = await readEntries(selection);
   const visits = new Map(records.map((e, i) => [e.id, i + 1]));
   const snapshot = digest(
-    JSON.stringify([hash, data, records.map((e) => e.version)]),
+    JSON.stringify([hash, allowAI, data, records.map((e) => e.version)]),
   );
   if (b.snapshot !== undefined)
     check(
@@ -454,7 +458,7 @@ export async function shared(action: string, b: Body) {
       data,
       snapshot,
       expires: s.expires,
-      scope: s.scope,
+      scope: s.scope.filter(has),
       records: records.map((e, i) => ({
         ...publicEntry(e, i),
         items: lines(e),
@@ -550,6 +554,10 @@ export async function patient(
       b.aiConsent === scope + "-v1",
       "Confirm AI processing before continuing. Refresh if this page was already open.",
       403,
+    );
+    check(
+      (await db.security.findUnique({ where: { owner } }))?.[scope] !== false,
+      "AI processing is disabled in Settings",
     );
     await throttle("ai" + owner, 8);
     await db.audit.create({
@@ -993,6 +1001,25 @@ export async function patient(
       data: { profileId, scope, versions, hash: digest(raw), expires },
     });
     return { url: appOrigin() + "/shared#" + raw, expires };
+  }
+  if (action === "revokeAll" || action === "shortenShare") {
+    const minutes =
+      action === "shortenShare"
+        ? z.number().int().min(1).max(10080).parse(b.minutes)
+        : 0;
+    const expires = new Date(Date.now() + minutes * 60000);
+    const result = await db.share.updateMany({
+      where: {
+        profileId,
+        revoked: false,
+        expires: { gt: expires },
+        ...(minutes ? { id: uuid.parse(b.id) } : {}),
+      },
+      data: minutes ? { expires } : { revoked: true },
+    });
+    check(result.count, "No active link with a longer lifetime", 409);
+    await db.audit.create({ data: { actor: owner, action } });
+    return { ok: true };
   }
   if (action === "revoke") {
     await db.share.update({

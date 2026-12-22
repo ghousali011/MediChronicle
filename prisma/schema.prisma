@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Account {
+  security  Security?
   id        String    @id @default(uuid())
   email     String    @unique
   name      String
@@ -106,15 +107,18 @@ model Preference {
 }
 
 model Usage {
-  id      String   @id @default(uuid())
-  key     String
-  model   String
-  task    String
-  latency Int
-  tokens  Int
-  retry   Int
-  outcome String
-  at      DateTime @default(now())
+  provider String   @default("Unknown")
+  id       String   @id @default(uuid())
+  key      String
+  model    String
+  task     String
+  latency  Int
+  tokens   Int
+  retry    Int
+  outcome  String
+  at       DateTime @default(now())
+
+  @@index([at])
 }
 
 model Settings {
@@ -127,6 +131,8 @@ model Audit {
   actor  String
   action String
   at     DateTime @default(now())
+
+  @@index([at])
 }
 
 model Limit {
@@ -215,4 +221,22 @@ model RecordRevision {
   snapshot Json
 
   @@id([entryId, version])
+}
+
+model Security {
+  owner    String  @id
+  account  Account @relation(fields: [owner], references: [id], onDelete: Cascade)
+  totp     String?
+  lastStep Int     @default(0)
+  chat     Boolean @default(true)
+  document Boolean @default(true)
+  sharedAI Boolean @default(true)
+}
+
+model Operations {
+  id      Int       @id
+  days    Int       @default(0)
+  checked DateTime?
+  failed  Int       @default(0)
+  removed Int       @default(0)
 }

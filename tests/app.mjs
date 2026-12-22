@@ -1,3 +1,5 @@
+import { URI } from "otpauth";
+import { execFileSync } from "node:child_process";
 import { SMTPServer } from "smtp-server";
 import "dotenv/config";
 import test from "node:test";
@@ -74,6 +76,9 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       "prisma/migrations/004_clinical_records/migration.sql",
       "utf8",
     ),
+  );
+  await sql.query(
+    readFileSync("prisma/migrations/005_security/migration.sql", "utf8"),
   );
   url.searchParams.set("options", "-c search_path=" + schema);
   const local = process.env.TEST_STORAGE !== "r2";
@@ -397,6 +402,67 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     token: (await a("share", { profileId, scope, ids })).url.split("#")[1],
   });
   await t.test(
+    "admin authenticator enrollment and one-use verification",
+    async () => {
+      const password = staff.password;
+      await a("beginFactor", { password }, 403);
+      const { uri, ticket } = await admin("beginFactor", { password });
+      const otp = URI.parse(uri);
+      const prior = otp.generate({ timestamp: Date.now() - 20000 });
+      await admin("enableFactor", { password, ticket, code: prior });
+      assert.equal((await admin("security")).mfa, true);
+      const device = session();
+      const login = await device("login", staff);
+      assert.equal(login.authenticator, true);
+      const payload = {
+        token: login.challenge,
+        code: inbox.get(staff.email).match(/code is (\d{8})/)[1],
+      };
+      await device("adminCode", payload, 400);
+      await device("adminCode", { ...payload, authenticator: prior }, 403);
+      await device("adminCode", {
+        ...payload,
+        authenticator: otp.generate({ timestamp: Date.now() + 30000 }),
+      });
+      const security = await admin("security");
+      assert.ok(!JSON.stringify(security).includes(otp.secret.base32));
+      await admin("endSession", { all: true });
+      await device("operations", {}, 401);
+    },
+  );
+  await t.test(
+    "session ownership, AI opt-outs and shared link controls",
+    async () => {
+      const device = session();
+      await device("login", first);
+      const { sessions } = await a("security");
+      const id = sessions.find((s) => !s.current).id;
+      await b("endSession", { id }, 404);
+      await a("endSession", { id });
+      await device("home", {}, 401);
+      const link = await share(["Questions"]);
+      const s = (await a("list", { profileId })).shares[0];
+      await b("shortenShare", { id: s.id, profileId: other, minutes: 5 }, 409);
+      await a("shortenShare", { profileId, id: s.id, minutes: 5 });
+      assert.ok(
+        Date.parse((await guest("shared", link)).expires) <=
+          Date.now() + 300000,
+      );
+      await a("permissions", { chat: false, sharedAI: false, document: false });
+      await a("ask", { profileId, question: "Review my history" }, 403);
+      await guest("sharedAsk", { ...link, question: "Review records" }, 403);
+      assert.deepEqual((await guest("shared", link)).scope, []);
+      await a("revokeAll", { profileId });
+      await guest("shared", link, 410);
+      await a("permissions", { chat: true, sharedAI: true, document: true });
+      await a("operations", {}, 403);
+      assert.ok((await admin("operations")).sessions > 0);
+      await admin("retention", { days: 30, confirmed: true });
+      assert.equal((await admin("operations")).policy.days, 30);
+      assert.ok((await admin("auditHistory", { q: "retention" })).length);
+    },
+  );
+  await t.test(
     "calendar dates, long fields, stale edits and completed follow-ups",
     async () => {
       const created = await a("create", {
@@ -699,7 +765,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   );
   await t.test(
     "private upload, AI draft, patient verification and original bytes",
-    async () => {
+    async (t) => {
       const record = { ...entry, kind: "Lab", data: { Laboratory: "Manual" } };
       const pdf = "%PDF-1.4 synthetic";
       await a(
@@ -739,6 +805,86 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       assert.equal(saved.status, "verified");
       assert.equal(saved.extraction.OCR, "Synthetic Sample");
       assert.equal(await a("file", { profileId, id }), pdf);
+      if (local)
+        await t.test(
+          "encrypted backup verifies and restores an original to an isolated schema",
+          async () => {
+            const archive = join(root, "snapshot");
+            const target = schema + "_restore";
+            const vars = {
+              ...env,
+              BACKUP_KEY: randomBytes(32).toString("hex"),
+            };
+            const recovery = (mode, extra = {}) =>
+              execFileSync(
+                process.execPath,
+                ["scripts/recovery.mjs", mode, archive],
+                { env: { ...vars, ...extra }, stdio: "pipe", timeout: 30000 },
+              );
+            recovery("backup");
+            recovery("verify");
+            assert.throws(() =>
+              recovery("verify", {
+                BACKUP_KEY: randomBytes(32).toString("hex"),
+              }),
+            );
+            assert.throws(() => recovery("restore", { RESTORE_EMPTY: "yes" }));
+            await sql.query("CREATE SCHEMA " + target);
+            try {
+              const { rows } = await sql.query(
+                "SELECT tablename FROM pg_tables WHERE schemaname=$1",
+                [schema],
+              );
+              for (const { tablename } of rows)
+                await sql.query(
+                  "CREATE TABLE " +
+                    target +
+                    '."' +
+                    tablename +
+                    '" (LIKE "' +
+                    tablename +
+                    '" INCLUDING ALL)',
+                );
+              const destination = join(root, "recovered");
+              recovery("restore", {
+                RESTORE_EMPTY: "yes",
+                DB_SCHEMA: target,
+                LOCAL_UPLOAD_DIR: destination,
+              });
+              assert.equal(
+                readFileSync(
+                  join(destination, "lab-reports", id + ".pdf"),
+                  "utf8",
+                ),
+                pdf,
+              );
+              assert.equal(
+                (await sql.query("SELECT 1 FROM " + target + '."Session"'))
+                  .rowCount,
+                0,
+              );
+              assert.equal(
+                (
+                  await sql.query(
+                    "SELECT 1 FROM " + target + '."Share" WHERE revoked=false',
+                  )
+                ).rowCount,
+                0,
+              );
+              assert.equal(
+                (
+                  await sql.query(
+                    "SELECT 1 FROM " + target + '."Entry" WHERE id=$1',
+                    [id],
+                  )
+                ).rowCount,
+                1,
+              );
+            } finally {
+              await sql.query("DROP SCHEMA " + target + " CASCADE");
+            }
+          },
+        );
       const allowed = await share(["Originals"], [id]);
       const ref = (await guest("shared", allowed)).records[0].ref;
       assert.equal(await guest("sharedFile", { ...allowed, ref }), pdf);
@@ -1330,7 +1476,23 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
           headers: { authorization: "Bearer " + env.CRON_SECRET },
         }).then((r) => r.json());
       assert.equal((await fetch(origin + "/api/reminders")).status, 401);
+      const stale = randomUUID();
+      await sql.query(
+        `INSERT INTO "Usage" (id,key,model,task,latency,tokens,retry,outcome,at) VALUES ($1,'old','old','Question',10,1,0,'success',now()-interval '31 days')`,
+        [stale],
+      );
       assert.equal((await job()).sent, 0);
+      assert.equal(
+        (await sql.query('SELECT 1 FROM "Usage" WHERE id=$1', [stale]))
+          .rowCount,
+        0,
+      );
+      assert.ok((await admin("operations")).policy.checked);
+      assert.ok(
+        (await admin("operations")).stats.some(
+          (s) => s.provider === "Gemini" && s._count > 0,
+        ),
+      );
       const timed = {
         ...payload,
         day: "2098-01-01",

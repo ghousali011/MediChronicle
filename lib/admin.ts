@@ -1,3 +1,4 @@
+import { operations } from "./operations";
 import { throttle, db, settings, check, Problem } from "./db";
 import { discover, encrypt, probeGroq, probe, modelName, generate } from "./ai";
 import { tasks, formats, groqModel } from "./fields";
@@ -23,6 +24,8 @@ export async function admin(
   b: Record<string, unknown>,
   actor: string,
 ) {
+  if (["operations", "auditHistory", "retention"].includes(action))
+    return operations(action, b, actor);
   if (action === "overview") {
     const accounts = await db.account.findMany({
       where: { admin: false },
@@ -65,6 +68,7 @@ export async function admin(
   }
   const id = z.string().uuid().optional().parse(b.id);
   if (action === "testChat") {
+    await db.audit.create({ data: { actor, action: "requested " + action } });
     await throttle("key-test" + actor, 20);
     const direct = b.provider === "groq";
     const result = await generate(
@@ -120,6 +124,7 @@ export async function admin(
       db.session.deleteMany({ where: { owner: id } }),
     ]);
   } else if (action === "discoverModels" || action === "testKey") {
+    await db.audit.create({ data: { actor, action: "requested " + action } });
     await throttle("key-test" + actor, 20);
     const saved = id
       ? await db.apiKey.findUniqueOrThrow({ where: { id } })
@@ -186,6 +191,15 @@ export async function admin(
         data: { ...data, encrypted, suffix: key!.slice(-4) },
       });
   } else throw new Problem();
-  await db.audit.create({ data: { actor, action: action + " " + (id ?? "") } });
+  await db.audit.create({
+    data: {
+      actor,
+      action:
+        action +
+        " " +
+        (id ?? "") +
+        (action === "suspend" ? " " + String(b.suspended) : ""),
+    },
+  });
   return { ok: true };
 }

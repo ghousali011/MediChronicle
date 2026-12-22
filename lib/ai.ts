@@ -20,7 +20,7 @@ export function encrypt(value: string) {
     c.getAuthTag(),
   ]).toString("base64");
 }
-function decrypt(value: string) {
+export function decrypt(value: string) {
   const b = Buffer.from(value, "base64"),
     d = createDecipheriv(
       "aes-256-gcm",
@@ -449,6 +449,7 @@ For current symptoms, prioritize emergency warning signs. If potentially emergen
           data: {
             task,
             model: actualModel,
+            provider,
             key: k.id,
             retry,
             tokens,

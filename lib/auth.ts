@@ -1,3 +1,4 @@
+import { secondFactor } from "./security";
 import { appOrigin } from "./origin";
 import { randomInt } from "node:crypto";
 import { mailConfig, sendLink, sendAdminCode } from "./mail";
@@ -144,6 +145,7 @@ export async function auth(action: string, b: Record<string, unknown>) {
       "Incorrect or expired code. Sign in again for a new code.",
       403,
     );
+    await secondFactor(session.owner, b.authenticator);
     const used = await db.session.deleteMany({
       where: { hash, purpose: "adminCode", expires: { gt: new Date() } },
     });
@@ -238,13 +240,20 @@ export async function auth(action: string, b: Record<string, unknown>) {
         503,
       );
     }
-    return { challenge };
+    return {
+      challenge,
+      authenticator: !!(
+        await db.security.findUnique({ where: { owner: a.id } })
+      )?.totp,
+    };
   }
   return login(a);
 }
 async function login(a: Account) {
   await db.account.update({ where: { id: a.id }, data: { login: new Date() } });
   await issue(a, "login");
-  await db.audit.create({ data: { actor: a.id, action: "login" } });
+  await db.audit.create({
+    data: { actor: a.id, action: a.admin ? "admin login MFA" : "login" },
+  });
   return { admin: a.admin };
 }

@@ -1,3 +1,4 @@
+import { housekeeping } from "../../../lib/operations";
 import { clock, reminderDue } from "../../../lib/clock";
 import { drainCleanup } from "../../../lib/storage";
 import { dayKey } from "../../../lib/care";
@@ -14,8 +15,10 @@ export async function GET(request: Request) {
   await drainCleanup().catch(() =>
     console.warn("Unable to run file cleanup. Verify database migrations."),
   );
-  if (!emailReady())
+  if (!emailReady()) {
+    await housekeeping(0);
     return Response.json({ sent: 0, failed: 0, emailConfigured: false });
+  }
   const now = new Date();
   const due = await db.entry.findMany({
     where: {
@@ -87,6 +90,7 @@ export async function GET(request: Request) {
     });
     sent++;
   }
+  await housekeeping(failed);
   return Response.json(
     { sent, failed },
     { headers: { "Cache-Control": "no-store" } },

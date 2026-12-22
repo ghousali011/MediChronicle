@@ -1,3 +1,4 @@
+import { security } from "../../../lib/security";
 import { checkRequest } from "../../../lib/origin";
 import { NextRequest } from "next/server";
 import { auth, current } from "../../../lib/auth";
@@ -58,10 +59,24 @@ export async function POST(
     check(user, "Sign in to continue", 401);
     const { id, name, email, admin: isAdmin } = user;
     if (action === "me") return json({ name, email, admin: isAdmin });
+    if (
+      [
+        "security",
+        "endSession",
+        "permissions",
+        "beginFactor",
+        "enableFactor",
+        "disableFactor",
+      ].includes(action)
+    )
+      return json(await security(action, b, user));
     if (isAdmin) return json(await admin(action, b, id));
     check(
       ![
         "overview",
+        "operations",
+        "retention",
+        "auditHistory",
         "configure",
         "suspend",
         "discoverModels",

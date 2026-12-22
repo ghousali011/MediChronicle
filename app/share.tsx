@@ -173,7 +173,27 @@ export default function Sharing({
             <button onClick={() => show(undefined)}>Hide code</button>
           </div>
         )}
-        <h3>Sharing history</h3>
+        <div className="spread">
+          <h3>Sharing history</h3>
+          {shares.some(
+            (s: Data) => !s.revoked && Date.parse(s.expires) > Date.now(),
+          ) && (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                if (confirm("Revoke every active link for this profile?"))
+                  run(async () => {
+                    await api("revokeAll", { profileId });
+                    show(undefined);
+                    await reload();
+                  });
+              }}
+            >
+              Revoke all links
+            </button>
+          )}
+        </div>
         {!shares.length && <p>No links created yet.</p>}
         {shares.map((s) => (
           <div className="panel stack" key={s.id}>
@@ -197,6 +217,24 @@ export default function Sharing({
                 </p>
               ))}
             </details>
+            {!s.revoked && Date.parse(s.expires) > Date.now() + 300000 && (
+              <button
+                type="button"
+                onClick={() =>
+                  run(async () => {
+                    await api("shortenShare", {
+                      id: s.id,
+                      profileId,
+                      minutes: 5,
+                    });
+                    show(undefined);
+                    await reload();
+                  })
+                }
+              >
+                Expire in 5 minutes
+              </button>
+            )}
             {!s.revoked && +new Date(s.expires) > Date.now() && (
               <button
                 className="danger"

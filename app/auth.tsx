@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 export default function Auth() {
   const [mode, change] = useState("login"),
     [token, save] = useState("");
+  const [factor, requireFactor] = useState(false);
   const [email, setEmail] = useState("");
   const { notice, busy, run, set } = useTask();
   useEffect(() => {
@@ -49,6 +50,7 @@ export default function Auth() {
             run(async () => {
               const r = await api(mode, { ...data, token });
               if (r.challenge) {
+                requireFactor(!!r.authenticator);
                 save(r.challenge);
                 change("adminCode");
                 return;
@@ -112,6 +114,18 @@ export default function Auth() {
                 inputMode="numeric"
                 pattern="[0-9]{8}"
                 maxLength={8}
+              />
+            </label>
+          )}
+          {mode === "adminCode" && factor && (
+            <label>
+              Authenticator app code
+              <input
+                required
+                name="authenticator"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
               />
             </label>
           )}

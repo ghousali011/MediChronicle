@@ -1,4 +1,5 @@
 "use client";
+import { Security } from "./security";
 import { Archive, Medicines } from "./patient-tools";
 import { clock, reminderDue } from "../lib/clock";
 import { Bell } from "lucide-react";
@@ -806,6 +807,7 @@ export default function Page() {
               Export all profiles and records (JSON)
             </button>
             <Archive />
+            <Security />
             <small>
               To install MediChronicle, choose Install app or Add to Home Screen
               in your browser menu. Medical records require a connection.
