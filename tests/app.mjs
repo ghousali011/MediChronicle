@@ -69,6 +69,12 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   await sql.query(
     readFileSync("prisma/migrations/003_file_cleanup/migration.sql", "utf8"),
   );
+  await sql.query(
+    readFileSync(
+      "prisma/migrations/004_clinical_records/migration.sql",
+      "utf8",
+    ),
+  );
   url.searchParams.set("options", "-c search_path=" + schema);
   const local = process.env.TEST_STORAGE !== "r2";
   const root = mkdtempSync(join(tmpdir(), "mc-files-"));
@@ -417,6 +423,177 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       await a("delete", { ...req, version: updated.version });
     },
   );
+  await t.test(
+    "individual usage, encounter permissions, revisions and lab values",
+    async () => {
+      const patient = session();
+      await register(patient, user());
+      const pid = (await patient("home")).profiles[0].id;
+      const encounter = await patient("create", {
+        ...entry,
+        profileId: pid,
+        data: { Doctor: "private-clinician" },
+      });
+      const rx = {
+        profileId: pid,
+        date: entry.date,
+        kind: "Prescription",
+        data: {},
+        visitId: encounter.id,
+        items: [
+          { name: "Item A", strength: "5 mg", use: "Currently taking" },
+          { name: "Item B", use: "Not taken" },
+        ],
+      };
+      await patient("create", { ...rx, visitId: visit.id }, 400);
+      await patient(
+        "create",
+        {
+          ...rx,
+          items: [
+            { name: "Medicine", started: "2025-05-10", stopped: "2025-04-10" },
+          ],
+        },
+        400,
+      );
+      const saved = await patient("create", rx);
+      const key = async (ids) => ({
+        token: (
+          await patient("share", { profileId: pid, scope: [], ids })
+        ).url.split("#")[1],
+      });
+      const link = await key([saved.id]);
+      const view = await guest("shared", link);
+      assert.equal(view.records[0].items[1].use, "Not taken");
+      assert.equal(view.records[0].visitSource, undefined);
+      assert.ok(
+        !JSON.stringify(view).includes(encounter.id) &&
+          !JSON.stringify(view).includes("private-clinician"),
+      );
+      const both = await guest("shared", await key([saved.id, encounter.id]));
+      assert.equal(
+        both.records.find((e) => e.kind === "Prescription").visitSource,
+        both.records.find((e) => e.kind === "Visit").source,
+      );
+      const updated = await patient("edit", {
+        ...rx,
+        id: saved.id,
+        version: saved.version,
+        items: [{ name: "Item A", use: "Stopped", reaction: "Rash" }],
+      });
+      await guest("heartbeat", { ...link, snapshot: view.snapshot }, 410);
+      await a("revisions", { profileId, id: saved.id }, 403);
+      const history = await patient("revisions", {
+        profileId: pid,
+        id: saved.id,
+      });
+      assert.equal(history[0].snapshot.items.length, 2);
+      await patient(
+        "edit",
+        { ...rx, id: saved.id, version: saved.version },
+        409,
+      );
+      await patient(
+        "create",
+        {
+          ...rx,
+          kind: "Symptom",
+          items: undefined,
+          data: { Symptom: "Headache", Severity: "11" },
+        },
+        400,
+      );
+      await patient(
+        "create",
+        {
+          ...rx,
+          kind: "Lab",
+          data: {
+            "Report date": "2026-01-01",
+            "Collection date": "2026-02-01",
+          },
+          items: [],
+        },
+        400,
+      );
+      const episode = await patient("create", {
+        ...rx,
+        kind: "Symptom",
+        items: undefined,
+        data: { Symptom: "Headache", Severity: "5", Outcome: "Recovered" },
+      });
+      assert.equal(episode.data.Severity, "5");
+      const allergy = await patient("create", {
+        ...rx,
+        kind: "Allergy",
+        items: undefined,
+        data: { Allergen: "Example", "Reaction severity": "Mild" },
+      });
+      assert.equal(allergy.data["Reaction severity"], "Mild");
+
+      const lab = await patient("create", {
+        profileId: pid,
+        kind: "Lab",
+        data: {},
+        date: entry.date,
+        visitId: encounter.id,
+        items: [
+          {
+            name: "Hb",
+            value: "14.20",
+            unit: "g/dL",
+            range: "12-16",
+            collected: "2026-01-01",
+          },
+          { name: "Screen", value: "Negative" },
+        ],
+      });
+      const rows = (await patient("list", { profileId: pid })).records;
+      assert.equal(rows.find((e) => e.id === lab.id).items[0].value, "14.20");
+      assert.equal(rows.find((e) => e.id === saved.id).items.length, 1);
+      await patient("delete", { profileId: pid, id: encounter.id });
+      assert.equal(
+        (await patient("list", { profileId: pid })).records.find(
+          (e) => e.id === saved.id,
+        ).visitId,
+        undefined,
+      );
+      await patient("delete", {
+        profileId: pid,
+        id: saved.id,
+        version: updated.version,
+      });
+      assert.equal(
+        (
+          await sql.query('SELECT * FROM "RecordRevision" WHERE "entryId"=$1', [
+            saved.id,
+          ])
+        ).rowCount,
+        0,
+      );
+    },
+  );
+  await t.test(
+    "pre-migration patient and doctor history can still be read",
+    async () => {
+      const testLink = await share();
+      await sql.query(
+        'ALTER TABLE "LabObservation" RENAME TO "PendingObservation"',
+      );
+      try {
+        assert.ok(
+          (await a("list", { profileId })).records.some(
+            (e) => e.id === visit.id,
+          ),
+        );
+        assert.equal((await guest("shared", testLink)).records.length, 1);
+      } finally {
+        await sql.query(
+          'ALTER TABLE "PendingObservation" RENAME TO "LabObservation"',
+        );
+      }
+    },
+  );
   const link = await share(["Questions"]);
   await t.test("scoped and revocable anonymous access", async () => {
     const r = await guest("shared", link);
@@ -486,6 +663,9 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         );
         const field = kind === "Lab" ? "Results" : "Medicines";
         assert.ok(draft.extraction[field]);
+        const [firstItem] = JSON.parse(draft.extraction.Items);
+        assert.equal(firstItem.name, kind === "Lab" ? "Hb" : "DemoTab");
+        assert.equal(firstItem.use, undefined);
         const body = {
           ...doc,
           ...draft,

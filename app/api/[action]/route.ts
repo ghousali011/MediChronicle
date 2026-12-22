@@ -81,6 +81,14 @@ export async function POST(
     );
     return result instanceof Response ? result : json(result);
   } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "P2021")
+      return json(
+        {
+          error:
+            "Database update pending. Ask the administrator to apply the latest migrations.",
+        },
+        503,
+      );
     if (err instanceof Problem) return json({ error: err.message }, err.status);
     if (err instanceof z.ZodError) {
       const path = err.issues[0]?.path[0];

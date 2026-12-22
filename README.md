@@ -4,6 +4,16 @@
 
 A Next.js App Router application for maintaining family health records and granting temporary, read-only access to selected information. Use synthetic data for demonstrations. See [project status](PROJECT_STATUS.md) before deployment.
 
+## Phase 6 · Structured medical records
+
+Back up the intended PostgreSQL database, pull the release, install dependencies with `npm ci` and run `npx prisma migrate deploy` before serving the new application. The additive migration `004_clinical_records` creates prescription items, lab observations, visit links and revision snapshots. It leaves old free text intact. No new environment variables are required. During a rolling upgrade, existing history remains readable if the new tables are missing. Apply the migration before editing or exporting records.
+
+- **Prescriptions** · Review each extracted row against the original. Record individual use, dates, effects and reactions. Medicine usage is patient reported. AI extraction cannot confirm consumption. The dashboard counts active entries, which may include the same medicine on multiple orders.
+- **Lab reports** · Check test names, decimal precision, units, specimen, ranges, printed flags and dates. The trend selector groups matching names, units and specimen text. Charts use numeric measurements on distinct dates and equal spacing by observation. Qualitative results remain visible. No unit conversion or clinical interpretation is performed.
+- **Older documents** · Edit the record and choose **Organize text into rows**. Each line becomes an editable name. Separate the values manually and review all fields. Unsaved changes can be discarded. The original attachment and extraction are retained.
+- **Visits** · Choose an optional related visit when adding or editing a document. A visit can have multiple linked records. Deleting a visit removes the links and leaves its documents intact. The directory is built from the current profile's recorded clinicians and facilities. Sharing a visit never selects its documents automatically. Doctors see a link only when both records are shared.
+- **Timeline** · Add allergy details or symptom episodes. Use **Revision history** to review earlier versions of an edited medical record. Snapshots begin with the first change after the upgrade, remain private to the account owner and are included in the JSON export. Deleting the record removes its snapshots. Download original files separately.
+
 ## Phase 5 rollout
 
 1. Verify a restorable database backup, SMTP delivery to the administrator mailbox and private storage settings. Rotate any previously disclosed credentials. Use your normal release environment with the intended DATABASE_URL.

@@ -35,6 +35,7 @@ import CarePlan, { checkDate } from "./care-plan";
 import { dayKey } from "../lib/care";
 import Assistant from "./assistant";
 import Auth from "./auth";
+import { LabTrends, Directory, Revisions } from "./structured";
 import Editor from "./editor";
 import Sharing from "./share";
 const tabs = [
@@ -140,7 +141,11 @@ export default function Page() {
         .includes(query.toLowerCase()),
   );
   function erase(e: Data) {
-    if (confirm("Permanently delete this item and any attached file?"))
+    if (
+      confirm(
+        "Permanently delete this item, its revision history and any attached file?",
+      )
+    )
       run(async () => {
         await api("delete", { id: e.id, version: e.version, profileId });
         await refresh();
@@ -262,6 +267,7 @@ export default function Page() {
         {notice}
         {editor && (
           <Editor
+            visits={subset("Visit")}
             upload={content.upload}
             item={editor}
             profileId={profileId}
@@ -306,11 +312,19 @@ export default function Page() {
                     <div className="spread">
                       <Icon />
                       <b>
-                        {
-                          subset(types[i]).filter(
-                            (e) => i !== 6 || e.data.Status === "Active",
-                          ).length
-                        }
+                        {subset(types[i]).filter(
+                          (e) => i !== 6 || e.data.Status === "Active",
+                        ).length +
+                          (i === 6
+                            ? records.reduce(
+                                (count, e) =>
+                                  count +
+                                  (e.items || []).filter(
+                                    (m: Data) => m.use === "Currently taking",
+                                  ).length,
+                                0,
+                              )
+                            : 0)}
                       </b>
                     </div>
                     {i === 6 ? "Active medications" : tabs[i]}
@@ -428,6 +442,18 @@ export default function Page() {
                 <div className="line">
                   <h3>Known allergies</h3>
                   <p>{profile.data.Allergies || "None listed in profile"}</p>
+                  {subset("Allergy").map((e) => (
+                    <button key={e.id} onClick={() => go(2, e.id)}>
+                      {[
+                        e.data.Allergen,
+                        e.data.Reaction,
+                        e.data["Reaction severity"],
+                        e.data.Certainty,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </button>
+                  ))}
                 </div>
                 <h3>Recent documents</h3>
                 {!records.some((e) => e.mime) && <p>No files yet.</p>}
@@ -482,6 +508,37 @@ export default function Page() {
               )}
               {focus && <button onClick={() => show("")}>Show all</button>}
             </div>
+            {tab === 3 && (
+              <Directory records={records} show={(e) => go(2, e.id)} />
+            )}
+            {tab === 5 && !focus && (
+              <LabTrends records={list} show={(e) => go(2, e.id)} />
+            )}
+            {tab === 6 && (
+              <section className="panel stack">
+                <h3>Individual medicines</h3>
+                {list.flatMap((e) =>
+                  (e.items || []).map((m: Data, i: number) => (
+                    <button
+                      className="spread"
+                      key={e.id + i}
+                      onClick={() => edit(e)}
+                    >
+                      <strong>
+                        {m.name} {m.strength}
+                      </strong>
+                      <small>
+                        {e.date.slice(0, 10)} · {m.use}
+                      </small>
+                    </button>
+                  )),
+                )}
+                <small>
+                  Edit a prescription to review usage dates, effects and
+                  reactions per medicine.
+                </small>
+              </section>
+            )}
             {tab === 6 && (
               <p>
                 Prescriptions appear automatically. Assumed use is unconfirmed.
@@ -515,6 +572,20 @@ export default function Page() {
             )}
             {list.map((e) => (
               <RecordCard key={e.id} e={e}>
+                {e.visitId && (
+                  <button onClick={() => go(2, e.visitId)}>
+                    Open linked visit
+                  </button>
+                )}
+                {e.kind === "Visit" &&
+                  records
+                    .filter((doc) => doc.visitId === e.id)
+                    .map((doc) => (
+                      <button key={doc.id} onClick={() => go(2, doc.id)}>
+                        {doc.kind} · {doc.date.slice(0, 10)}
+                      </button>
+                    ))}
+                <Revisions entry={e} />
                 <button onClick={() => edit(e)}>
                   {e.status === "unverified" ? "Review extraction" : "Edit"}
                 </button>

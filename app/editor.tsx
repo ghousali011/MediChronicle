@@ -1,7 +1,15 @@
+import { ItemEditor, VisitSelect, additions } from "./structured";
 import { Data, Modal, api, useTask } from "./ui";
 import { fields, kinds } from "../lib/fields";
 import { useState, useEffect } from "react";
 const choices: Data = {
+  "Reaction severity": ["Unknown", "Mild", "Moderate", "Severe"],
+  Certainty: [
+    "Unknown",
+    "Suspected",
+    "Patient reported",
+    "Clinician documented",
+  ],
   Category: [
     "Symptom",
     "Medication experience",
@@ -33,6 +41,7 @@ function uploadLabel({ formats, limit }: UploadPolicy) {
 }
 export default function Editor({
   upload,
+  visits,
   item,
   close,
   done,
@@ -43,6 +52,7 @@ export default function Editor({
   done: (id?: string) => Promise<void>;
   profileId: string;
   upload: UploadPolicy;
+  visits: Data[];
 }) {
   const [rows, update] = useState([0]);
   const [kind, choose] = useState<string>(item.kind);
@@ -55,6 +65,7 @@ export default function Editor({
   if (!entry.id && !manual && ["Lab", "Prescription"].includes(kind)) {
     return (
       <DocumentUpload
+        visits={visits}
         upload={upload}
         kind={kind}
         profileId={profileId}
@@ -106,6 +117,7 @@ export default function Editor({
               {
                 profileId: profile ? entry.id : profileId,
                 id: entry.id,
+                ...additions(f),
                 source: entry.chatSource,
                 version: entry.version,
                 kind,
@@ -245,6 +257,10 @@ export default function Editor({
         ) : (
           <RecordFields kind={kind} data={data} />
         )}
+        <ItemEditor kind={kind} data={data} existing={entry.items} />
+        {rows.length === 1 && (
+          <VisitSelect visits={visits} kind={kind} entry={entry} />
+        )}
         {!profile &&
           !entry.id &&
           !manual &&
@@ -284,80 +300,76 @@ export default function Editor({
 function RecordFields({ kind, data }: { kind: string; data: Data }) {
   return (
     <div className="grid2">
-      {kind === "Prescription" && (
-        <label>
-          Medicine use
-          <select
-            name="Medicine use"
-            defaultValue={data["Medicine use"] || "Assumed taken (unconfirmed)"}
-          >
-            {[
-              "Assumed taken (unconfirmed)",
-              "Confirmed taken",
-              "Partly taken",
-              "Not taken",
-              "Unknown",
-            ].map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-          <small>
-            Applies to the entire prescription. Note any exceptions in Notes.
-          </small>
-        </label>
-      )}
-      {fields[kind].map((k) => (
-        <label key={k}>
-          {k}
-          {choices[k] ? (
-            <select name={k} defaultValue={data[k] || ""}>
-              <option value="">Choose…</option>
-              {choices[k].map((v: string) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
-          ) : [
-              "Notes",
-              "Results",
-              "Medicines",
-              "Instructions",
-              "Advice",
-              "Symptoms",
-              "Family history",
-            ].includes(k) ? (
-            <textarea
-              required={kind === "Memory" && k === "Notes"}
-              name={k}
-              defaultValue={data[k]}
-              placeholder={
-                k === "Results"
-                  ? "Test, value, unit, reference range, lab flag"
-                  : k === "Medicines"
-                    ? "One medicine per line, include dose and frequency"
-                    : ""
-              }
-            />
-          ) : (
-            <input
-              required={k === "Name" || (k === "Medicine" && kind !== "Memory")}
-              type={
-                ["Birth date", "Follow-up"].includes(k) &&
-                (!data[k] || /^\d{4}-\d\d-\d\d$/.test(data[k]))
-                  ? "date"
-                  : "text"
-              }
-              name={k}
-              defaultValue={data[k]}
-            />
-          )}
-        </label>
-      ))}
+      {fields[kind]
+        .filter(
+          (k) =>
+            !(
+              (kind === "Lab" && k === "Results") ||
+              (kind === "Prescription" && k === "Medicines")
+            ),
+        )
+        .map((k) => (
+          <label key={k}>
+            {k === "Severity" ? "Severity (0–10)" : k}
+            {choices[k] ? (
+              <select name={k} defaultValue={data[k] || ""}>
+                <option value="">Choose…</option>
+                {choices[k].map((v: string) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            ) : [
+                "Notes",
+                "Results",
+                "Medicines",
+                "Instructions",
+                "Advice",
+                "Symptoms",
+                "Family history",
+              ].includes(k) ? (
+              <textarea
+                required={kind === "Memory" && k === "Notes"}
+                name={k}
+                defaultValue={data[k]}
+                placeholder={
+                  k === "Results"
+                    ? "Test, value, unit, reference range, lab flag"
+                    : k === "Medicines"
+                      ? "One medicine per line, include dose and frequency"
+                      : ""
+                }
+              />
+            ) : (
+              <input
+                required={
+                  k === "Name" || (k === "Medicine" && kind !== "Memory")
+                }
+                type={
+                  [
+                    "Birth date",
+                    "Follow-up",
+                    "Onset",
+                    "Resolved on",
+                    "Collection date",
+                    "Report date",
+                  ].includes(k) &&
+                  (!data[k] || /^\d{4}-\d\d-\d\d$/.test(data[k]))
+                    ? "date"
+                    : "text"
+                }
+                name={k}
+                defaultValue={data[k]}
+              />
+            )}
+          </label>
+        ))}
     </div>
   );
 }
 
 function DocumentUpload({
   upload,
+  visits,
   kind,
   profileId,
   close,
@@ -367,6 +379,7 @@ function DocumentUpload({
   kind: string;
   profileId: string;
   upload: UploadPolicy;
+  visits: Data[];
   close: () => void;
   done: () => Promise<void>;
   manual: () => void;
@@ -482,6 +495,7 @@ function DocumentUpload({
                     profileId,
                     kind,
                     ...draft,
+                    ...additions(form),
                     localTime: form.get("date"),
                     date: new Date(String(form.get("date"))).toISOString(),
                     data: Object.fromEntries(
@@ -524,6 +538,8 @@ function DocumentUpload({
               )}
             </label>
             <RecordFields kind={kind} data={data} />
+            <ItemEditor kind={kind} data={data} />
+            <VisitSelect kind={kind} visits={visits} />
             <p>By clicking Add, you confirm that you reviewed these details.</p>
             <div className="row">
               <button disabled={busy} type="button" onClick={close}>

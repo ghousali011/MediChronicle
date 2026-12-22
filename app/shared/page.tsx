@@ -761,6 +761,17 @@ function Portal({ view, seconds }: { view: Data; seconds: number }) {
       {detail && (
         <Modal close={() => show(undefined)}>
           <RecordCard e={detail}>
+            {records
+              .filter(
+                (r) =>
+                  r.source === detail.visitSource ||
+                  r.visitSource === detail.source,
+              )
+              .map((r) => (
+                <button key={r.source} onClick={() => show(r)}>
+                  Open linked {r.kind} · Source {r.source}
+                </button>
+              ))}
             {has("Questions") && (
               <button
                 disabled={busy}

@@ -150,12 +150,22 @@ export const date = (v: string) =>
     timeStyle: "short",
   });
 export function RecordCard({ e, children }: { e: Data; children?: ReactNode }) {
+  const summary =
+    e.data.Doctor ||
+    e.data.Laboratory ||
+    e.items?.[0]?.name ||
+    Object.values(e.data).find(Boolean);
+  const details = { ...e.data };
+  if (e.items?.length) {
+    delete details[e.kind === "Lab" ? "Results" : "Medicines"];
+    delete details["Medicine use"];
+  }
   return (
     <article className="panel stack" id={"source-" + (e.source ?? e.id)}>
       <div className="spread">
         <h3>
           {e.source ? "[" + e.source + "] " : ""}
-          {e.kind} · {Object.values(e.data).find(Boolean) as string}
+          {e.kind} · {String(summary || "").slice(0, 120)}
         </h3>
         <span className="badge">
           {e.status === "manual"
@@ -166,7 +176,27 @@ export function RecordCard({ e, children }: { e: Data; children?: ReactNode }) {
         </span>
       </div>
       <small>{date(e.date)}</small>
-      <Details data={e.data} />
+      {e.visitSource && <small>Linked visit · Source {e.visitSource}</small>}
+      <Details data={details} />
+      {e.items?.map((row: Data, index: number) => {
+        const { name, use, ...rest } = row;
+        return (
+          <section className="line stack" key={index}>
+            <div className="spread">
+              <strong>{name}</strong>
+              {use && <span className="badge">{use}</span>}
+            </div>
+            <Details
+              data={Object.fromEntries(
+                Object.entries(rest).map(([k, v]) => [
+                  k[0].toUpperCase() + k.slice(1),
+                  v,
+                ]),
+              )}
+            />
+          </section>
+        );
+      })}
       <div className="row">{children}</div>
     </article>
   );

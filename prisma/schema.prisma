@@ -55,6 +55,12 @@ model Entry {
   verifiedAt DateTime?
   version    String    @default(uuid())
 
+  medicines    PrescriptionItem[]
+  observations LabObservation[]
+  revisions    RecordRevision[]
+  encounter    EncounterLink?     @relation("Document")
+  documents    EncounterLink[]    @relation("Visit")
+
   @@index([profileId, date])
 }
 
@@ -145,9 +151,68 @@ model PendingRegistration {
 }
 
 model FileCleanup {
-  id String @id
-  kind String
-  mime String
+  id     String   @id
+  kind   String
+  mime   String
   queued DateTime @default(now())
+
   @@index([queued])
+}
+
+model PrescriptionItem {
+  entryId      String
+  entry        Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  position     Int
+  name         String
+  generic      String
+  strength     String
+  dose         String
+  frequency    String
+  duration     String
+  route        String
+  instructions String
+  use          String
+  started      String
+  stopped      String
+  effect       String
+  reaction     String
+
+  @@id([entryId, position])
+  @@index([name])
+}
+
+model LabObservation {
+  entryId   String
+  entry     Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  position  Int
+  name      String
+  value     String
+  unit      String
+  range     String
+  flag      String
+  specimen  String
+  collected String
+
+  @@id([entryId, position])
+  @@index([name])
+}
+
+model EncounterLink {
+  entryId  String @id
+  document Entry  @relation("Document", fields: [entryId], references: [id], onDelete: Cascade)
+  visitId  String
+  visit    Entry  @relation("Visit", fields: [visitId], references: [id], onDelete: Cascade)
+
+  @@index([visitId])
+}
+
+model RecordRevision {
+  entryId  String
+  entry    Entry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  version  String
+  saved    DateTime @default(now())
+  actor    String
+  snapshot Json
+
+  @@id([entryId, version])
 }

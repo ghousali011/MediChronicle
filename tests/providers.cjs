@@ -265,6 +265,7 @@ global.fetch = async (url, options) => {
   if (body.includes("safety test"))
     return Response.json({ candidates: [{ finishReason: "SAFETY" }] });
   const lab = {
+    items: [{ name: "Hb", value: "14.2", unit: "g/dL" }],
     Laboratory: "Synthetic",
     Patient: null,
     Results: "Sample",
@@ -278,6 +279,7 @@ global.fetch = async (url, options) => {
       ? {
           Doctor: "Synthetic Doctor",
           Patient: "Ali",
+          items: [{ name: "DemoTab", strength: "1 mg", use: "Completed" }],
           Medicines: "DemoTab",
           Date: "2026-02-05",
           OCR: "Ali DemoTab",

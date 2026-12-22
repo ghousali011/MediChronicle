@@ -1,3 +1,4 @@
+import { LabTrends } from "../structured";
 import { useState } from "react";
 import { Printer, Sparkles, MessagesSquare } from "lucide-react";
 import { api, Data, useTask } from "../ui";
@@ -130,6 +131,7 @@ export function Review({ view, show, discuss }: Props) {
   return (
     <section className="stack">
       <div className="panel stack">
+        <LabTrends records={records} show={(e) => show(e as Item)} />
         <span className="eyebrow">Clinical review · Shared records only</span>
         <h2>Compare records</h2>
         <label>
@@ -283,7 +285,11 @@ export function Handover({
     .filter(Boolean)
     .join(" · ");
   const reactions = records.filter(
-    (e) => e.kind === "Allergy" || e.data.Reaction || e.data["Side effects"],
+    (e) =>
+      e.kind === "Allergy" ||
+      e.data.Reaction ||
+      e.data["Side effects"] ||
+      e.items?.some((r: Data) => r.reaction),
   );
   const follow = records
     .filter((e) => e.data["Follow-up"])
@@ -373,6 +379,14 @@ export function Handover({
                   e.data.Medicine,
                   e.data.Reaction,
                   e.data["Side effects"],
+                  e.data["Reaction severity"],
+                  e.data.Certainty,
+                  ...(e.items || [])
+                    .filter((r: Data) => r.reaction)
+                    .map(
+                      (r: Data) =>
+                        r.name + " · reported reaction " + r.reaction,
+                    ),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
