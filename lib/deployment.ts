@@ -1,3 +1,4 @@
+import { verifyMigrations } from "./migrations.mjs";
 import nodemailer from "nodemailer";
 import { db, secret, settings, throttle } from "./db";
 import { decrypt } from "./ai";
@@ -18,6 +19,11 @@ export async function deployment(actor: string) {
     return { name, ok, help: ok ? "" : help };
   }
   const checks = await Promise.all([
+    probe(
+      "Migration history",
+      "Run npm run verify:migrations against this database and review migration status.",
+      async () => !!(await verifyMigrations()),
+    ),
     probe(
       "Database tables",
       "Check database access and apply migration 005_security.",

@@ -68,11 +68,14 @@ if (
       "Check production configuration before deployment — " +
         [...invalid].join(", "),
     );
-    process.exitCode = 1;
+    if (process.argv.includes("--check")) process.exitCode = 1;
   } else {
     if ((env.CRON_SECRET?.length ?? 0) < 16)
       console.warn("Scheduled reminder delivery and cleanup need CRON_SECRET.");
-    if (!process.argv.includes("--config-only"))
+    if (
+      process.argv.includes("--check") &&
+      !process.argv.includes("--config-only")
+    )
       await import("./verify-migrations.mjs");
   }
 }

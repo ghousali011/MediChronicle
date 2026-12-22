@@ -1,4 +1,7 @@
 export default {
+  outputFileTracingIncludes: {
+    "/api/*": ["./prisma/migrations/*/migration.sql"],
+  },
   serverExternalPackages: ["@node-rs/argon2", "nodemailer"],
   async headers() {
     return [

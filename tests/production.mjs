@@ -24,7 +24,7 @@ const env = {
 function check(extra) {
   return spawnSync(
     process.execPath,
-    ["scripts/production.mjs", "--config-only"],
+    ["scripts/production.mjs", "--check", "--config-only"],
     { env: { ...env, ...extra }, encoding: "utf8" },
   );
 }

@@ -153,11 +153,19 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
           timeout: 15000,
         });
       assert.match(verify().toString(), /Verified migration ledger/);
-      await sql.query('UPDATE "_prisma_migrations" SET checksum=$1', [
-        "invalid",
-      ]);
+      const {
+        rows: [first],
+      } = await sql.query(
+        'SELECT * FROM "_prisma_migrations" ORDER BY migration_name LIMIT 1',
+      );
+      const changeChecksum = (value) =>
+        sql.query(
+          'UPDATE "_prisma_migrations" SET checksum=$1 WHERE migration_name=$2',
+          [value, first.migration_name],
+        );
+      await changeChecksum("invalid");
       assert.throws(verify);
-      await sql.query('DROP TABLE "_prisma_migrations"');
+      await changeChecksum(first.checksum);
     },
   );
   const server = spawn(
@@ -350,6 +358,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       const before = inbox.size;
       const { checks } = await admin("deployment");
       for (const label of [
+        "Migration history",
         "Database tables",
         "SMTP connection",
         "Document write, read and deletion",
