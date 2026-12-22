@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, Data, date, useTask } from "../ui";
 
 export function Operations() {
+  const [report, show] = useState<Data>();
   const [data, save] = useState<Data>(),
     [days, windowDays] = useState(7);
   const { busy, notice, run } = useTask();
@@ -66,6 +67,48 @@ export function Operations() {
           <strong role="alert">
             Review key availability, failed deliveries or pending deletions.
           </strong>
+        )}
+      </section>
+      <section className="panel stack">
+        <div className="spread">
+          <h3>Deployment checks</h3>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                show(undefined);
+                show(await api("deployment"));
+              })
+            }
+          >
+            Run checks
+          </button>
+        </div>
+        <small>
+          Verifies SMTP without sending mail and writes, reads and deletes a
+          synthetic file. AI configuration checks do not call providers. Confirm
+          bucket privacy and real delivery separately.
+        </small>
+        {notice}
+        {report && (
+          <div className="stack" aria-live="polite">
+            <small>
+              {date(report.at)}{" "}
+              {report.revision && " · Build " + report.revision}
+            </small>
+            {report.checks.map((c: Data) => (
+              <div key={c.name} className="line">
+                <div className="spread">
+                  <strong>{c.name}</strong>
+                  <b className={c.ok ? "text-teal-800" : "text-red-700"}>
+                    {c.ok ? "Passed" : "Needs attention"}
+                  </b>
+                </div>
+                {!c.ok && <p>{c.help}</p>}
+              </div>
+            ))}
+          </div>
         )}
       </section>
       <section className="panel stack">

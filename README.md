@@ -125,6 +125,12 @@ Run `npx prisma migrate deploy` with DATABASE_URL pointing at the intended datab
 
 ## Vercel deployment
 
+Use one canonical production project and hostname. APP_URL must match the HTTPS origin patients actually use. If multiple projects point to the same database, choose the active one before disconnecting redundant deployments or scheduled jobs. Preserve KEY_SECRET to keep provider keys and authenticator seeds readable.
+
+Production Vercel builds run `npm run prebuild` automatically through `npm run build`. Keep Vercel system environment variables enabled. The check requires a remote PostgreSQL URL, HTTPS origin, distinct 64-character hexadecimal server secrets, SMTP and R2 configuration. It verifies application columns and migration checksums with a read-only connection. It never applies migrations. To check manually on a trusted host with production variables loaded, run `npm run check:production`. A missing or inconsistent migration ledger needs investigation before redeploying. See [the release checklist](READINESS.md).
+
+After deployment open **Admin → Operations → Run checks**. The test uses a temporary synthetic file, verifies SMTP without sending email and checks configured AI routes without making paid calls. Allow the first scheduled job to run before expecting a healthy scheduler result. Also verify actual delivery, private bucket settings, provider generation and link revocation with synthetic records. Do not use real patient data until the independent reviews are complete.
+
 Import the GitHub repository as a Next.js project with Node.js 24. Configure the runtime variables above separately per environment, using the final HTTPS origin for APP_URL. Keep bootstrap and test variables out of Vercel. Run `npx prisma migrate deploy` from a trusted machine or release job against the destination database before serving traffic. Use the default npm install and build scripts. Postinstall generates Prisma Client. Use a plan supporting the configured 120-second function duration. Check the deployed registration, email, private upload, extraction, sharing and revocation flows before demonstrating. Ensure provider logs do not capture request bodies or credentials.
 
 ## Hackathon walkthrough

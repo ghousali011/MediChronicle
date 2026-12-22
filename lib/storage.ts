@@ -185,3 +185,45 @@ export async function drainCleanup(ids?: string[]) {
     }
   }
 }
+
+// Exercise the same private storage path without reading a patient object.
+export async function checkStorage() {
+  const doc = {
+    id: crypto.randomUUID(),
+    kind: "Document",
+    mime: "application/pdf",
+  };
+  const bytes = Buffer.from("%PDF-1.4\n% MediChronicle storage check\n%%EOF");
+  if (local()) {
+    const path = await localPath(doc, true);
+    await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
+    try {
+      check(bytes.equals(await read(doc)));
+    } finally {
+      await remove(doc);
+    }
+    return;
+  }
+  const r2 = client();
+  const ref = object(doc.id);
+  const timeout = () => ({ abortSignal: AbortSignal.timeout(8000) });
+  try {
+    await r2.send(
+      new PutObjectCommand({
+        ...ref,
+        Body: bytes,
+        ContentType: doc.mime,
+        IfNoneMatch: "*",
+      }),
+      timeout(),
+    );
+    try {
+      const result = await r2.send(new GetObjectCommand(ref), timeout());
+      check(bytes.equals(await result.Body!.transformToByteArray()));
+    } finally {
+      await r2.send(new DeleteObjectCommand(ref), timeout());
+    }
+  } finally {
+    r2.destroy();
+  }
+}

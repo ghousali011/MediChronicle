@@ -343,6 +343,43 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     await guest("adminCode", { token: challenge, code }, 403);
   });
   await t.test(
+    "production diagnostics are admin-only and contain no credentials",
+    async () => {
+      await guest("deployment", {}, 401);
+      await a("deployment", {}, 403);
+      const before = inbox.size;
+      const { checks } = await admin("deployment");
+      for (const label of [
+        "Database tables",
+        "SMTP connection",
+        "Document write, read and deletion",
+        "Server secrets",
+      ])
+        assert.equal(checks.find((c) => c.name === label)?.ok, true, label);
+      assert.equal(checks.find((c) => c.name === "AI task routing").ok, false);
+      assert.equal(inbox.size, before);
+      for (const value of [
+        env.DATABASE_URL,
+        env.SESSION_SECRET,
+        env.KEY_SECRET,
+        staff.email,
+        first.email,
+      ])
+        assert.ok(!JSON.stringify(checks).includes(value));
+    },
+  );
+  await t.test(
+    "registration gives an existing account the same response without issuing a new link",
+    async () => {
+      const previous = inbox.get(first.email);
+      assert.deepEqual(
+        await guest("register", { email: first.email }),
+        await guest("register", { email: user().email }),
+      );
+      assert.equal(inbox.get(first.email), previous);
+    },
+  );
+  await t.test(
     "admin model discovery, generation and redacted test failures",
     async () => {
       const key = randomUUID();

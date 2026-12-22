@@ -12,7 +12,9 @@
     "typecheck": "tsc --noEmit",
     "demo": "node scripts/demo.mjs",
     "test:browser": "node tests/browser/run.mjs",
-    "verify:migrations": "node scripts/verify-migrations.mjs"
+    "verify:migrations": "node scripts/verify-migrations.mjs",
+    "prebuild": "node scripts/production.mjs",
+    "check:production": "node scripts/production.mjs --check"
   },
   "repository": {
     "type": "git",

@@ -17,6 +17,13 @@ try {
         json: {
           me: { admin: true },
           overview: { accounts: [], usage: [], keys: [], audit: [] },
+          deployment: {
+            at: new Date(),
+            checks: [
+              { name: "SMTP connection", ok: true },
+              { name: "Scheduled tasks", ok: false, help: "Verify scheduler" },
+            ],
+          },
           operations: {
             at: new Date(),
             elapsed: 20,
@@ -48,6 +55,8 @@ try {
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).click();
     await click("Operations");
+    await click("Run checks");
+    await p.getByText("Verify scheduler").waitFor();
     await p.getByText(/100% success/).waitFor();
     assert.ok(
       await p.evaluate(

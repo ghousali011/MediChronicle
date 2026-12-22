@@ -75,6 +75,7 @@ export async function POST(
       ![
         "overview",
         "operations",
+        "deployment",
         "retention",
         "auditHistory",
         "configure",

@@ -1,3 +1,4 @@
+import { deployment } from "./deployment";
 import { operations } from "./operations";
 import { throttle, db, settings, check, Problem } from "./db";
 import { discover, encrypt, probeGroq, probe, modelName, generate } from "./ai";
@@ -24,6 +25,7 @@ export async function admin(
   b: Record<string, unknown>,
   actor: string,
 ) {
+  if (action === "deployment") return deployment(actor);
   if (["operations", "auditHistory", "retention"].includes(action))
     return operations(action, b, actor);
   if (action === "overview") {

@@ -187,15 +187,10 @@ export async function auth(action: string, b: Record<string, unknown>) {
       503,
     );
     if (action === "register") {
-      check(
-        !a,
-        "This email already has an account. Sign in or use password recovery to verify it.",
-        409,
-      );
-      await beginRegistration(email);
+      if (!a) await beginRegistration(email);
       return {
         message:
-          "Check your inbox to finish registration within 30 minutes. Only the latest link works.",
+          "Check your inbox to finish registration within 30 minutes if this address is new. Existing users can sign in or reset their password.",
       };
     }
     if (a && !a.suspended) await issue(a, "reset");
