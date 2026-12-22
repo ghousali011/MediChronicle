@@ -7,16 +7,22 @@ import { appOrigin } from "./origin";
 import { verify } from "@node-rs/argon2";
 import { z } from "zod";
 import { randomUUID, createHash } from "node:crypto";
-import { db, check, digest, token, Problem, throttle } from "./db";
-import { fields, kinds, scopes } from "./fields";
+import { db, settings, check, digest, token, Problem, throttle } from "./db";
+import { fieldLimit, fields, kinds, scopes } from "./fields";
 import { generate } from "./ai";
-import { read, remove, upload, validateUpload } from "./storage";
+import { drainCleanup, read, remove, upload, validateUpload } from "./storage";
 import type { Entry, Profile } from "@prisma/client";
 type Body = Record<string, unknown>;
 const uuid = z.string().uuid();
 const strings = z.array(z.string().max(80)).max(1000);
 function validate(kind: string, data: unknown) {
-  const obj = z.record(z.string(), z.string().max(12000)).parse(data);
+  const obj = z.record(z.string(), z.string()).parse(data);
+  for (const field of fields[kind])
+    check(
+      (obj[field]?.length ?? 0) <= fieldLimit(kind),
+      field + " exceeds " + fieldLimit(kind) + " characters.",
+      400,
+    );
   const clean = Object.fromEntries(
     fields[kind].map((k) => [k, obj[k]?.trim() ?? ""]),
   );
@@ -36,6 +42,12 @@ function validate(kind: string, data: unknown) {
       ])
       .default("Assumed taken (unconfirmed)")
       .parse(obj["Medicine use"] || undefined);
+  if (
+    ["Prescription", "Visit"].includes(kind) &&
+    clean["Follow-up"] &&
+    obj["Follow-up status"] === "Completed"
+  )
+    clean["Follow-up status"] = "Completed";
   if (kind === "Memory") {
     check(clean.Notes, "Enter a memory", 400);
     check(
@@ -58,12 +70,38 @@ function fileResponse(e: Entry, bytes: Uint8Array) {
     },
   });
 }
+// The database timestamp remains the instant. Preserve the calendar time
+// entered on the device for records viewed from another timezone.
+function eventData(kind: string, input: unknown, b: Body) {
+  const data = validate(kind, input);
+  if (b.localTime) {
+    const local = z.iso
+      .datetime({ local: true, precision: -1 })
+      .parse(b.localTime);
+    check(
+      local.length === 16 &&
+        Math.abs(
+          Date.parse(local + "Z") - z.coerce.date().parse(b.date).getTime(),
+        ) <=
+          14 * 3600000,
+      "Check the event time and timezone",
+      400,
+    );
+    data._localTime = local;
+  }
+  return data;
+}
+function presentation(e: Entry) {
+  const { _localTime, ...data } = e.data as Record<string, string>;
+  return { ...e, date: _localTime || e.date.toISOString(), data };
+}
 function publicEntry(e: Entry, i: number) {
+  const visible = presentation(e);
   return {
     source: i + 1,
     kind: e.kind,
-    date: e.date,
-    data: e.data,
+    date: visible.date,
+    data: visible.data,
     status:
       e.status === "verified"
         ? "Patient verified"
@@ -89,16 +127,22 @@ async function answerHistory(
   recall: unknown,
   focus?: string,
 ) {
+  const deadline = Date.now() + 95000;
   const common = {
     today: new Date(),
     question,
-    profile,
+    profile: Object.fromEntries(
+      Object.entries(profile as Body).filter(
+        ([key]) =>
+          !["Name", "Phone", "Address", "Emergency contact"].includes(key),
+      ),
+    ),
     history,
     recall,
     focus,
   };
   type Item = ReturnType<typeof publicEntry> & {
-    repeats?: { source: number; date: Date }[];
+    repeats?: { source: number; date: string }[];
   };
   const context: Item[] = [];
   const unique = new Map<string, Item>();
@@ -106,7 +150,7 @@ async function answerHistory(
     const entry = publicEntry(record, index);
     entry.data = Object.fromEntries(
       Object.entries(entry.data as Record<string, string>).filter(
-        ([, value]) => value,
+        ([key, value]) => key !== "Patient" && value,
       ),
     );
     if (task === "Question") {
@@ -149,18 +193,18 @@ async function answerHistory(
   type Brief = z.infer<typeof replySchema>;
   async function reduce(input: unknown, allowed: number[]): Promise<Brief> {
     const result = replySchema.parse(
-      await generate(task, input, undefined, false, doctor),
+      await generate(task, input, undefined, false, doctor, deadline),
     );
     const ids = new Set(allowed);
     const sources = result.sources.filter((n) => ids.has(n));
-    if (!doctor) return { ...result, sources };
+
     const answer = result.answer.replace(/\[(\d+)\]/g, (match, raw) => {
       const n = Number(raw);
       if (!ids.has(n)) return "[unverified citation]";
       if (!sources.includes(n)) sources.push(n);
       return match;
     });
-    return { answer, sources };
+    return { ...result, answer, sources };
   }
   let briefs: Brief[] = [];
   for (const batch of batches) {
@@ -278,14 +322,30 @@ export async function shared(action: string, b: Body) {
       ),
     ),
   );
-  const records = await db.entry.findMany({
+  const selection = {
     where: {
       profileId: s.profileId,
       version: { in: s.versions },
       kind: { in: kinds },
     },
-    orderBy: [{ date: "desc" }, { id: "asc" }],
-  });
+    orderBy: [{ date: "desc" as const }, { id: "asc" as const }],
+  };
+  if (action === "heartbeat") {
+    const versions = await db.entry.findMany({
+      ...selection,
+      select: { version: true },
+    });
+    const current = digest(
+      JSON.stringify([hash, data, versions.map((e) => e.version)]),
+    );
+    check(
+      b.snapshot === undefined || b.snapshot === current,
+      "Shared information changed. Reopen the link.",
+      410,
+    );
+    return { ok: true };
+  }
+  const records = await db.entry.findMany(selection);
   const snapshot = digest(
     JSON.stringify([hash, data, records.map((e) => e.version)]),
   );
@@ -299,9 +359,8 @@ export async function shared(action: string, b: Body) {
     check(has("Handover") && b.snapshot === snapshot);
     if (action === "sharedHandover") check(has("Summary"));
   }
-  if (action !== "heartbeat")
-    await db.access.create({ data: { shareId: s.id, action } });
-  if (action === "heartbeat" || action === "sharedPrint") return { ok: true };
+  await db.access.create({ data: { shareId: s.id, action } });
+  if (action === "sharedPrint") return { ok: true };
   if (action === "shared")
     return {
       data,
@@ -396,6 +455,17 @@ export async function patient(
     where: { id: profileId, owner },
   });
   check(profile);
+  async function consent(scope: "document" | "chat") {
+    check(
+      b.aiConsent === scope + "-v1",
+      "Confirm AI processing before continuing. Refresh if this page was already open.",
+      403,
+    );
+    await throttle("ai" + owner, 8);
+    await db.audit.create({
+      data: { actor: owner, action: "aiConsent " + scope + "-v1" },
+    });
+  }
   // Drafts stay in the browser. Bind the untouched extraction to the source
   // bytes and profile so an edited form cannot change the AI provenance.
   if (action === "previewDocument" || action === "addDocument") {
@@ -408,7 +478,7 @@ export async function patient(
         JSON.stringify(["document", profileId, kind, fingerprint, extraction]),
       );
     if (action === "previewDocument") {
-      await throttle("ai" + owner, 8);
+      await consent("document");
       const extraction = await generate(
         kind,
         {},
@@ -422,7 +492,7 @@ export async function patient(
       "This preview no longer matches the file. Please extract it again.",
       409,
     );
-    const data = validate(kind, b.data);
+    const data = eventData(kind, b.data, b);
     const date = z.coerce.date().parse(b.date);
     const id = randomUUID();
     await upload(id, kind, file);
@@ -450,11 +520,13 @@ export async function patient(
   const where = { id: profileId, owner };
   if (action === "profile") {
     const data = validate("Profile", b.data);
-    await db.share.updateMany({
-      where: { profileId },
-      data: { revoked: true },
+    return db.$transaction(async (tx) => {
+      await tx.share.updateMany({
+        where: { profileId },
+        data: { revoked: true },
+      });
+      return tx.profile.update({ where, data: { data } });
     });
-    return db.profile.update({ where, data: { data } });
   }
   const records = await db.entry.findMany({
     where: { profileId },
@@ -467,9 +539,11 @@ export async function patient(
         data["Medicine use"] = "Assumed taken (unconfirmed)";
     }
   }
-  if (action === "list")
+  if (action === "list") {
+    const { formats, limit } = await settings();
     return {
-      records: records.filter((e) => e.kind !== "Reminder"),
+      upload: { formats, limit },
+      records: records.filter((e) => e.kind !== "Reminder").map(presentation),
       reminders: records.filter((e) => e.kind === "Reminder"),
       emailReady: emailReady(),
       shares: await db.share.findMany({
@@ -479,6 +553,7 @@ export async function patient(
         include: { accesses: { orderBy: { at: "desc" } } },
       }),
     };
+  }
   if (
     ["scheduleReminder", "completeReminder", "removeReminder"].includes(action)
   )
@@ -515,6 +590,7 @@ export async function patient(
       Outcome: outcome,
       "Follow-up": next,
     });
+    if (previous._localTime) data._localTime = previous._localTime;
     data["Check-ins"] = z
       .string()
       .max(12000)
@@ -538,13 +614,24 @@ export async function patient(
       "Keep one profile",
     );
     const filter = all ? { profile: { owner } } : { profileId };
-    await db.share.updateMany({ where: filter, data: { revoked: true } });
-    for (const e of await db.entry.findMany({
-      where: { ...filter, mime: { not: null } },
-    }))
-      await remove(e);
-    if (all) await db.account.delete({ where: { id: owner } });
-    else await db.profile.delete({ where });
+    const ids = await db.$transaction(
+      async (tx) => {
+        const docs = await tx.entry.findMany({
+          where: { ...filter, mime: { not: null } },
+          select: { id: true, kind: true, mime: true },
+        });
+        if (docs.length)
+          await tx.fileCleanup.createMany({
+            data: docs.map((e) => ({ ...e, mime: e.mime! })),
+          });
+        if (all) await tx.account.delete({ where: { id: owner } });
+        else await tx.profile.delete({ where });
+        return docs.map((e) => e.id);
+      },
+      { isolationLevel: "Serializable" },
+    );
+    if (ids.length)
+      await drainCleanup(ids).catch(() => console.warn("Cleanup deferred"));
     return { ok: true };
   }
   if (action === "logMedicines") {
@@ -556,7 +643,7 @@ export async function patient(
       .parse(b.items);
     return db.entry.createMany({
       data: items.map((item) => {
-        const data = validate("Taken", item);
+        const data = eventData("Taken", item, b);
         check(data.Medicine, "Enter each medicine name", 400);
         return { profileId, kind: "Taken", date, data };
       }),
@@ -571,7 +658,7 @@ export async function patient(
     >;
     check(!memoryState, "Message already reviewed", 409);
     const dismiss = b.dismiss === true;
-    const data = dismiss ? null : validate("Memory", b.data);
+    const data = dismiss ? null : eventData("Memory", b.data, b);
     const target = b.id
       ? records.find((r) => r.id === b.id && r.kind === "Memory")
       : undefined;
@@ -647,7 +734,6 @@ export async function patient(
   }
   const clinical = records.filter((e) => kinds.includes(e.kind));
   if (action === "ask") {
-    await throttle("ai" + owner, 8);
     const {
       Name,
       Phone,
@@ -685,6 +771,13 @@ export async function patient(
               })),
           )
         : undefined;
+    if (
+      b.summary ||
+      typeof b.question !== "string" ||
+      !localResponse(b.question.trim())
+    )
+      await consent("chat");
+    else await throttle("localReply" + owner, 30);
     const result = await ask(
       { ...b, history },
       health,
@@ -703,6 +796,7 @@ export async function patient(
           ...reply,
           ...(draft ? { draft } : {}),
           thread: b.thread ? threadId() : randomUUID(),
+          sourceVersions: result.sources.map((i) => clinical[i - 1].version),
           links: result.sources.map((i) => clinical[i - 1].id),
         },
       },
@@ -710,16 +804,17 @@ export async function patient(
   }
   if (action === "share") {
     const scope = strings.parse(b.scope),
-      ids = strings.parse(b.ids),
+      ids = z.array(z.string().max(80)).parse(b.ids),
       minutes = z.number().int().min(1).max(10080).default(60).parse(b.minutes);
+    const selected = new Set(ids);
     check(
       b.includeMemories === true ||
-        !clinical.some((e) => e.kind === "Memory" && ids.includes(e.id)),
+        !clinical.some((e) => e.kind === "Memory" && selected.has(e.id)),
       "Choose memories explicitly",
       400,
     );
     const versions = clinical
-      .filter((e) => ids.includes(e.id))
+      .filter((e) => selected.has(e.id))
       .map((e) => e.version);
     check(
       scope.every((v) => scopes.includes(v)) &&
@@ -752,7 +847,7 @@ export async function patient(
         (v) => !v.trim(),
       )
         ? { Notes: "Uploaded " + kind }
-        : validate(kind, b.data);
+        : eventData(kind, b.data, b);
     const mime = file ? await upload(id, kind, file) : null;
     try {
       return await db.entry.create({
@@ -778,9 +873,38 @@ export async function patient(
   const e = records.find((r) => r.id === b.id);
   check(e);
   const target = { id: e.id, profileId, version: e.version };
+  if (action === "finishFollowUp") {
+    check(
+      ["Visit", "Prescription"].includes(e.kind) && b.version === e.version,
+      "Refresh your follow-ups and retry.",
+      409,
+    );
+    const data = e.data as Record<string, string>;
+    check(data["Follow-up"], "No follow-up recorded", 400);
+    return db.entry.update({
+      where: target,
+      data: {
+        version: randomUUID(),
+        data: { ...data, "Follow-up status": "Completed" },
+      },
+    });
+  }
   if (action === "delete") {
-    if (e.mime) await remove(e);
-    await db.entry.delete({ where: target });
+    if (b.version)
+      check(
+        b.version === e.version,
+        "Record changed. Refresh before deleting.",
+        409,
+      );
+    await db.$transaction(async (tx) => {
+      await tx.entry.delete({ where: target });
+      if (e.mime)
+        await tx.fileCleanup.create({
+          data: { id: e.id, kind: e.kind, mime: e.mime },
+        });
+    });
+    if (e.mime)
+      await drainCleanup([e.id]).catch(() => console.warn("Cleanup deferred"));
     return { ok: true };
   }
   check(kinds.includes(e.kind));
@@ -790,7 +914,7 @@ export async function patient(
     e.mime &&
     ["Lab", "Prescription"].includes(e.kind)
   ) {
-    await throttle("ai" + owner, 8);
+    await consent("document");
     const version = randomUUID();
     await db.entry.update({
       where: target,
@@ -823,6 +947,12 @@ export async function patient(
     }
   }
   if (action === "edit") {
+    if (b.version)
+      check(
+        b.version === e.version,
+        "Record changed. Reopen it before editing.",
+        409,
+      );
     const confirm =
       b.confirm === true &&
       ["Prescription", "Lab"].includes(e.kind) &&
@@ -833,7 +963,7 @@ export async function patient(
       where: target,
       data: {
         data: {
-          ...validate(e.kind, b.data),
+          ...eventData(e.kind, b.data, b),
           ...(e.kind === "Memory"
             ? {
                 "Check-ins":

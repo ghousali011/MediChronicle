@@ -1,5 +1,6 @@
 import { appOrigin } from "./origin";
-import { mailConfig, sendLink } from "./mail";
+import { randomInt } from "node:crypto";
+import { mailConfig, sendLink, sendAdminCode } from "./mail";
 import { hash, verify } from "@node-rs/argon2";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -12,7 +13,12 @@ async function issue(account: Account, purpose: "reset" | "login") {
   const value = token(),
     expires = new Date(Date.now() + (purpose === "login" ? 43200000 : 1800000));
   await db.session.create({
-    data: { owner: account.id, purpose, hash: digest(value), expires },
+    data: {
+      owner: account.id,
+      purpose: account.admin && purpose === "login" ? "adminLogin" : purpose,
+      hash: digest(value),
+      expires,
+    },
   });
   if (purpose === "login") {
     (await cookies()).set("mc", value, {
@@ -38,10 +44,16 @@ export async function current() {
   const raw = (await cookies()).get("mc")?.value;
   if (!raw) return null;
   const session = await db.session.findUnique({
-    where: { hash: digest(raw), purpose: "login", expires: { gt: new Date() } },
+    where: {
+      hash: digest(raw),
+      purpose: { in: ["login", "adminLogin"] },
+      expires: { gt: new Date() },
+    },
     include: { account: true },
   });
-  return session?.account.verified && !session.account.suspended
+  return session?.account.verified &&
+    !session.account.suspended &&
+    session.account.admin === (session.purpose === "adminLogin")
     ? session.account
     : null;
 }
@@ -113,6 +125,31 @@ export async function auth(action: string, b: Record<string, unknown>) {
     jar.delete("mc");
     return { ok: true };
   }
+  if (action === "adminCode") {
+    const challenge = z.string().length(43).parse(b.token);
+    await throttle("adminCode:" + challenge, 5);
+    const code = z
+      .string()
+      .regex(/^\d{8}$/)
+      .parse(b.code);
+    const hash = digest("admin:" + challenge + ":" + code);
+    const session = await db.session.findFirst({
+      where: { hash, purpose: "adminCode", expires: { gt: new Date() } },
+      include: { account: true },
+    });
+    check(
+      session?.account.admin &&
+        session.account.verified &&
+        !session.account.suspended,
+      "Incorrect or expired code. Sign in again for a new code.",
+      403,
+    );
+    const used = await db.session.deleteMany({
+      where: { hash, purpose: "adminCode", expires: { gt: new Date() } },
+    });
+    check(used.count === 1, "Code already used. Sign in again.", 403);
+    return login(session.account);
+  }
   if (action === "verify") return finishRegistration(b);
   if (action === "reset") {
     const hash = digest(z.string().length(43).parse(b.token));
@@ -176,8 +213,38 @@ export async function auth(action: string, b: Record<string, unknown>) {
     "Email verification required. Choose password recovery to verify your existing account.",
     403,
   );
+  if (a.admin) {
+    await throttle("adminMail:" + a.id, 3);
+    const challenge = token();
+    const code = String(randomInt(10000000, 100000000));
+    const hash = digest("admin:" + challenge + ":" + code);
+    await db.session.deleteMany({
+      where: { owner: a.id, purpose: "adminCode" },
+    });
+    await db.session.create({
+      data: {
+        owner: a.id,
+        purpose: "adminCode",
+        hash,
+        expires: new Date(Date.now() + 300000),
+      },
+    });
+    try {
+      await sendAdminCode(a.email, code);
+    } catch {
+      await db.session.deleteMany({ where: { hash } });
+      throw new Problem(
+        "Administrator code delivery failed. Check SMTP settings and sign in again.",
+        503,
+      );
+    }
+    return { challenge };
+  }
+  return login(a);
+}
+async function login(a: Account) {
   await db.account.update({ where: { id: a.id }, data: { login: new Date() } });
   await issue(a, "login");
-  await db.audit.create({ data: { actor: a.id, action } });
+  await db.audit.create({ data: { actor: a.id, action: "login" } });
   return { admin: a.admin };
 }

@@ -17,6 +17,7 @@ export default function Auth() {
   const title: Data = {
     register: "Send verification link",
     login: "Sign in",
+    adminCode: "Verify administrator code",
     forgot: "Send email link",
     reset: "Reset password",
     verify: "Finish registration",
@@ -47,6 +48,11 @@ export default function Auth() {
             const data = Object.fromEntries(new FormData(event.currentTarget));
             run(async () => {
               const r = await api(mode, { ...data, token });
+              if (r.challenge) {
+                save(r.challenge);
+                change("adminCode");
+                return;
+              }
               if (r.message) {
                 set(r.message);
                 change("login");
@@ -95,7 +101,21 @@ export default function Auth() {
               />
             </label>
           ) : null}
-          {!["forgot", "register"].includes(mode) && (
+          {mode === "adminCode" && (
+            <label>
+              Enter the eight-digit code sent to your administrator email. It
+              expires in five minutes.
+              <input
+                name="code"
+                required
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                pattern="[0-9]{8}"
+                maxLength={8}
+              />
+            </label>
+          )}
+          {!["forgot", "register", "adminCode"].includes(mode) && (
             <label>
               Password
               <input

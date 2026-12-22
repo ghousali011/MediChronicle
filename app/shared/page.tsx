@@ -74,6 +74,7 @@ function demographics(d: Data) {
     .join("  •  ");
 }
 export default function Shared() {
+  const [offline, hide] = useState(false);
   const [view, set] = useState<Data>(),
     [seconds, tick] = useState(0);
   useEffect(() => {
@@ -104,7 +105,14 @@ export default function Shared() {
           if (alive && ++count % 5 === 0 && !checking) {
             checking = true;
             api("heartbeat", { token, snapshot: r.snapshot })
-              .catch(stop)
+              .then(() => {
+                if (alive) hide(false);
+              })
+              .catch((err) => {
+                if (!alive) return;
+                if ([401, 403, 410, 400].includes(err.status)) stop();
+                else hide(true);
+              })
               .finally(() => {
                 checking = false;
               });
@@ -130,7 +138,16 @@ export default function Shared() {
         </h2>
       </main>
     );
-  return <Portal view={view} seconds={seconds} />;
+  return (
+    <>
+      {offline && (
+        <main role="status">Access paused. Reconnecting securely…</main>
+      )}
+      <div style={offline ? { display: "none" } : undefined} inert={offline}>
+        <Portal view={view} seconds={seconds} />
+      </div>
+    </>
+  );
 }
 const icons: Record<string, typeof Files> = {
   "": House,

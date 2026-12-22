@@ -6,13 +6,24 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import {
+  renameSync,
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  readFileSync,
+} from "node:fs";
 import { Client } from "pg";
 import { setTimeout as delay } from "node:timers/promises";
 const origin = "http://127.0.0.1:3137";
 function session() {
   let cookie = "";
   return async (action, body = {}, status = 200, file) => {
+    if (["ask", "extract", "previewDocument"].includes(action))
+      body = {
+        aiConsent: action === "ask" ? "chat-v1" : "document-v1",
+        ...body,
+      };
     const form = new FormData();
     if (file) {
       form.set("file", file);
@@ -54,6 +65,9 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       "prisma/migrations/002_pending_registration/migration.sql",
       "utf8",
     ),
+  );
+  await sql.query(
+    readFileSync("prisma/migrations/003_file_cleanup/migration.sql", "utf8"),
   );
   url.searchParams.set("options", "-c search_path=" + schema);
   const local = process.env.TEST_STORAGE !== "r2";
@@ -263,6 +277,16 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   await sql.query('UPDATE "Account" SET admin=true WHERE email=$1', [
     staff.email,
   ]);
+  await t.test("administrator code required and consumed once", async () => {
+    await admin("overview", {}, 401);
+    const { challenge } = await admin("login", staff);
+    assert.equal(challenge.length, 43);
+    const code = inbox.get(staff.email).match(/code is (\d{8})/)[1];
+    await admin("adminCode", { token: challenge, code: "00000000" }, 403);
+    await admin("overview", {}, 401);
+    await admin("adminCode", { token: challenge, code });
+    await guest("adminCode", { token: challenge, code }, 403);
+  });
   await t.test(
     "admin model discovery, generation and redacted test failures",
     async () => {
@@ -366,6 +390,33 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
   const share = async (scope = [], ids = [visit.id]) => ({
     token: (await a("share", { profileId, scope, ids })).url.split("#")[1],
   });
+  await t.test(
+    "calendar dates, long fields, stale edits and completed follow-ups",
+    async () => {
+      const created = await a("create", {
+        profileId,
+        kind: "Prescription",
+        date: "2026-08-25T19:00:00Z",
+        localTime: "2026-08-26T00:00",
+        data: { Medicines: "x".repeat(13000), "Follow-up": "2026-08-30" },
+      });
+      const { records, upload } = await a("list", { profileId });
+      assert.ok(upload.limit && upload.formats.length);
+      assert.equal(
+        records.find((e) => e.id === created.id).date,
+        "2026-08-26T00:00",
+      );
+      const key = await share([], [created.id]);
+      const r = await guest("shared", key);
+      assert.equal(r.records[0].date, "2026-08-26T00:00");
+      const req = { profileId, id: created.id, version: created.version };
+      const updated = await a("finishFollowUp", req);
+      assert.equal(updated.data["Follow-up status"], "Completed");
+      await a("delete", req, 409);
+      await guest("heartbeat", { ...key, snapshot: r.snapshot }, 410);
+      await a("delete", { ...req, version: updated.version });
+    },
+  );
   const link = await share(["Questions"]);
   await t.test("scoped and revocable anonymous access", async () => {
     const r = await guest("shared", link);
@@ -427,6 +478,7 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         const file = new File([pdf], "sample.pdf", { type: "application/pdf" });
         const before = await a("list", { profileId });
         await b("previewDocument", doc, 403, file);
+        await a("previewDocument", { ...doc, aiConsent: null }, 403, file);
         const draft = await a("previewDocument", doc, 200, file);
         assert.deepEqual(
           (await a("list", { profileId })).records,
@@ -516,7 +568,28 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       });
       await guest("sharedFile", { ...allowed, ref }, 410);
       await guest("shared", allowed, 410);
+      const directory = join(root, "uploads", "lab-reports");
+      if (local) renameSync(directory, directory + "-offline");
       await a("delete", { profileId, id });
+      await a("file", { profileId, id }, 403);
+      if (local) {
+        const queued = await sql.query(
+          'SELECT id FROM "FileCleanup" WHERE id=$1',
+          [id],
+        );
+        assert.equal(queued.rowCount, 1);
+        renameSync(directory + "-offline", directory);
+        assert.ok(existsSync(path));
+        const retry = await fetch(origin + "/api/reminders", {
+          headers: { authorization: "Bearer " + env.CRON_SECRET },
+        });
+        assert.equal(retry.status, 200);
+      }
+      assert.equal(
+        (await sql.query('SELECT id FROM "FileCleanup" WHERE id=$1', [id]))
+          .rowCount,
+        0,
+      );
       assert.equal(existsSync(path), false);
       const png = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -780,6 +853,19 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
       });
       assert.equal(data.answer, "Reviewed 80 prescriptions");
       assert.deepEqual(data.links, ["repeat-1", "repeat-80"]);
+      assert.deepEqual(data.sourceVersions, [
+        "repeat-version-1",
+        "repeat-version-80",
+      ]);
+      await a(
+        "ask",
+        {
+          profileId: family,
+          question: "Test missing consent",
+          aiConsent: null,
+        },
+        403,
+      );
     },
   );
   await t.test(
@@ -1065,6 +1151,16 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         }).then((r) => r.json());
       assert.equal((await fetch(origin + "/api/reminders")).status, 401);
       assert.equal((await job()).sent, 0);
+      const single = await a("scheduleReminder", {
+        ...payload,
+        data: { ...payload.data, until: undefined, email: true },
+      });
+      assert.equal((await job()).sent, 1);
+      await a("removeReminder", {
+        profileId,
+        id: single.id,
+        version: single.version,
+      });
       payload.data.email = true;
       const email = await a("scheduleReminder", payload);
       await a("scheduleReminder", payload);
@@ -1140,6 +1236,34 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
             "Evidence [1] unknown [unverified citation]",
           );
         }
+      }
+    },
+  );
+  await t.test(
+    "large sharing snapshots and multilingual urgent messages",
+    async () => {
+      const { rows } = await sql.query(
+        `INSERT INTO "Entry" (id,version,"profileId",kind,date,data) SELECT 'big-'||i,'big-v-'||i,$1,'Visit',now(),'{}'::jsonb FROM generate_series(1,1001) i RETURNING id`,
+        [family],
+      );
+      const token = (
+        await a("share", {
+          profileId: family,
+          scope: [],
+          ids: rows.map((r) => r.id),
+        })
+      ).url.split("#")[1];
+      assert.equal((await guest("shared", { token })).records.length, 1001);
+      const patient = session();
+      await register(patient, user());
+      const pid = (await patient("home")).profiles[0].id;
+      for (const question of [
+        "I am gasping for air",
+        "saans nhi aa rhi",
+        "سانس نہیں آ رہی",
+      ]) {
+        const { data } = await patient("ask", { profileId: pid, question });
+        assert.match(data.answer, /emergency services|ایمرجنسی/);
       }
     },
   );

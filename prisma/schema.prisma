@@ -143,3 +143,11 @@ model PendingRegistration {
 
   @@index([expires])
 }
+
+model FileCleanup {
+  id String @id
+  kind String
+  mime String
+  queued DateTime @default(now())
+  @@index([queued])
+}

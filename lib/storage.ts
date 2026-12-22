@@ -4,7 +4,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
-import { check, settings } from "./db";
+import { db, check, settings } from "./db";
 import {
   mkdir,
   readFile,
@@ -158,5 +158,30 @@ export async function remove(doc: DocumentRef) {
     });
   }
   const { id } = doc;
-  await client().send(new DeleteObjectCommand(object(id)));
+  await client().send(new DeleteObjectCommand(object(id)), {
+    abortSignal: AbortSignal.timeout(5000),
+  });
+}
+
+// Queue only storage identifiers in the same transaction as the record deletion.
+export async function drainCleanup(ids?: string[]) {
+  const jobs = await db.fileCleanup.findMany({
+    where: { id: { in: ids } },
+    orderBy: { queued: "asc" },
+    take: ids ? 5 : 40,
+  });
+  const deadline = Date.now() + 10000;
+  for (const job of jobs) {
+    if (Date.now() >= deadline) break;
+    try {
+      await remove(job);
+      await db.fileCleanup.deleteMany({ where: { id: job.id } });
+    } catch {
+      await db.fileCleanup.updateMany({
+        where: { id: job.id },
+        data: { queued: new Date() },
+      });
+      console.warn("Document cleanup pending");
+    }
+  }
 }

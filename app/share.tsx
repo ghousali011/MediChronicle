@@ -23,6 +23,19 @@ export default function Sharing({
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
+          const permissions = f.getAll("scope");
+          if (
+            !confirm(
+              "Share " +
+                (f.getAll("record").length + f.getAll("memory").length) +
+                " records for " +
+                (f.get("custom") || minutes) +
+                " minutes? Anyone with the link can read them. Additional permissions include " +
+                (permissions.join(", ") || "none") +
+                ".",
+            )
+          )
+            return;
           run(async () => {
             const r = await api("share", {
               profileId,

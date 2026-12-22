@@ -100,6 +100,8 @@ export const scopes = [
   "Summary",
   "Handover",
 ];
+export const fieldLimit = (kind: string) =>
+  ["Prescription", "Lab"].includes(kind) ? 50000 : 12000;
 export const formats = [
   "image/jpeg",
   "image/png",

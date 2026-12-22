@@ -142,16 +142,20 @@ export default function Page() {
   function erase(e: Data) {
     if (confirm("Permanently delete this item and any attached file?"))
       run(async () => {
-        await api("delete", { id: e.id, profileId });
+        await api("delete", { id: e.id, version: e.version, profileId });
         await refresh();
         show("");
       });
   }
   const add = (kind: string) => edit({ kind });
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
   const reminders = records.filter((e) =>
     e.kind === "Memory"
       ? checkDate(e)
-      : e.data["Follow-up"] >= new Date().toISOString().slice(0, 10),
+      : Boolean(e.data["Follow-up"]) &&
+        e.data["Follow-up status"] !== "Completed",
   );
   const due = content.reminders.filter(
     (r: Data) => r.date.slice(0, 10) <= dayKey(),
@@ -258,6 +262,7 @@ export default function Page() {
         {notice}
         {editor && (
           <Editor
+            upload={content.upload}
             item={editor}
             profileId={profileId}
             close={() => {
@@ -386,17 +391,39 @@ export default function Page() {
               </section>
               <section className="panel stack">
                 <h3>Follow-ups</h3>
-                {!reminders.length && <p>No upcoming follow-ups recorded.</p>}
+                {!reminders.length && <p>No follow-ups recorded.</p>}
                 {reminders.map((e) => (
-                  <button
-                    key={e.id}
-                    onClick={() => (e.kind === "Memory" ? go(10) : go(2, e.id))}
-                  >
-                    {e.kind === "Memory"
-                      ? "Check in · " + e.data.Notes.slice(0, 55)
-                      : e.data.Doctor}{" "}
-                    · {checkDate(e) || e.data["Follow-up"]}
-                  </button>
+                  <div className="row" key={e.id}>
+                    <button
+                      onClick={() =>
+                        e.kind === "Memory" ? go(10) : go(2, e.id)
+                      }
+                    >
+                      {e.kind === "Memory"
+                        ? "Check in · " + e.data.Notes.slice(0, 55)
+                        : e.data.Doctor}{" "}
+                      · {checkDate(e) || e.data["Follow-up"]}{" "}
+                      {(checkDate(e) || e.data["Follow-up"]) < today &&
+                        " · Past due date · Review"}
+                    </button>
+                    {e.kind !== "Memory" && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await api("finishFollowUp", {
+                              profileId,
+                              id: e.id,
+                              version: e.version,
+                            });
+                            await refresh();
+                          })
+                        }
+                      >
+                        Mark completed
+                      </button>
+                    )}
+                  </div>
                 ))}
                 <div className="line">
                   <h3>Known allergies</h3>
@@ -510,7 +537,11 @@ export default function Page() {
                           run(async () => {
                             try {
                               edit(
-                                await api("extract", { id: e.id, profileId }),
+                                await api("extract", {
+                                  id: e.id,
+                                  profileId,
+                                  aiConsent: "document-v1",
+                                }),
                               );
                             } finally {
                               await refresh();

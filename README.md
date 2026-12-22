@@ -4,6 +4,16 @@
 
 A Next.js App Router application for maintaining family health records and granting temporary, read-only access to selected information. Use synthetic data for demonstrations. See [project status](PROJECT_STATUS.md) before deployment.
 
+## Phase 5 rollout
+
+1. Verify a restorable database backup, SMTP delivery to the administrator mailbox and private storage settings. Rotate any previously disclosed credentials. Use your normal release environment with the intended DATABASE_URL.
+2. Run `npx prisma migrate deploy` before serving the new version. Migration `003_file_cleanup` adds an independent queue for deleting originals. If the table is missing, deleting records with attachments will fail safely. Keep the queue and the original storage location available until all pending files are removed.
+3. Configure CRON_SECRET with at least 16 random characters. The existing daily Vercel reminder job retries queued deletions even when reminder email is disabled. For other hosts, schedule authenticated GET requests to `/api/reminders` with a Bearer token using CRON_SECRET. Monitor the FileCleanup row count. A growing backlog requires checking storage permissions, connectivity and scheduling. Deletion removes record access immediately after commit. Permanent file cleanup can finish later.
+4. Sign in to the administrator account again. Existing administrator sessions expire on upgrade. Enter the eight-digit email code within five minutes. A new login replaces the previous code. This step requires a working mailbox and SMTP. Secure that mailbox with MFA since password recovery uses it too.
+5. Reload browser tabs before testing. Try a synthetic document, review its date in a doctor share and test revocation. New records preserve the entered local date alongside the stored timestamp. Check older documents against their originals and edit dates as needed. Earlier records have no reliable timezone metadata.
+
+Patient AI requests require explicit processing permission. The app records the consent category and version. Closing the assistant ends that UI permission. Local emergency messages can still appear without external processing. Profile contact fields and the structured patient name are omitted from history prompts. Uploaded originals and free text may still identify people. Review provider agreements and clinical safety before using real health information.
+
 ## Local setup
 
 Use Node.js 24, npm and PostgreSQL. Create an empty database and a separate local database with a name ending in `_test` for integration tests. From the repository root run

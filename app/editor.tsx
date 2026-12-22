@@ -1,5 +1,5 @@
 import { Data, Modal, api, useTask } from "./ui";
-import { fields, kinds, formats } from "../lib/fields";
+import { fields, kinds } from "../lib/fields";
 import { useState, useEffect } from "react";
 const choices: Data = {
   Category: [
@@ -15,13 +15,24 @@ const choices: Data = {
 };
 function local(v: string) {
   if (!v) return "";
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v)) return v;
   if (/^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(Date.parse(v))) return v + "T00:00";
   const d = new Date(v);
   return isNaN(+d)
     ? ""
     : new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+type UploadPolicy = { formats: string[]; limit: number };
+function uploadLabel({ formats, limit }: UploadPolicy) {
+  return formats.length
+    ? formats.map((f) => f.split("/")[1].toUpperCase()).join(", ") +
+        " · up to " +
+        limit +
+        " MB"
+    : "Uploads currently disabled";
+}
 export default function Editor({
+  upload,
   item,
   close,
   done,
@@ -31,6 +42,7 @@ export default function Editor({
   close: () => void;
   done: (id?: string) => Promise<void>;
   profileId: string;
+  upload: UploadPolicy;
 }) {
   const [rows, update] = useState([0]);
   const [kind, choose] = useState<string>(item.kind);
@@ -43,6 +55,7 @@ export default function Editor({
   if (!entry.id && !manual && ["Lab", "Prescription"].includes(kind)) {
     return (
       <DocumentUpload
+        upload={upload}
         kind={kind}
         profileId={profileId}
         close={close}
@@ -70,6 +83,7 @@ export default function Editor({
             if (kind === "Taken" && !entry.id && rows.length > 1) {
               await api("logMedicines", {
                 profileId,
+                localTime: f.get("date"),
                 date: new Date(String(f.get("date"))).toISOString(),
                 items: rows.map((_, i) =>
                   Object.fromEntries(
@@ -95,14 +109,20 @@ export default function Editor({
                 source: entry.chatSource,
                 version: entry.version,
                 kind,
+                localTime: f.get("date"),
                 date: profile
                   ? undefined
                   : new Date(String(f.get("date"))).toISOString(),
                 data: Object.fromEntries(
-                  [...fields[kind], "Medicine use"].map((k) => [
-                    k,
-                    f.get(k) ?? "",
-                  ]),
+                  [...fields[kind], "Medicine use", "Follow-up status"].map(
+                    (k) => [
+                      k,
+                      k === "Follow-up status" &&
+                      data["Follow-up"] === f.get("Follow-up")
+                        ? data[k] || ""
+                        : (f.get(k) ?? ""),
+                    ],
+                  ),
                 ),
                 confirm: f.has("confirm"),
               },
@@ -231,8 +251,13 @@ export default function Editor({
           !entry.chatSource &&
           (kind !== "Taken" || rows.length === 1) && (
             <label>
-              Attach original • up to 4 MB
-              <input type="file" name="file" accept={formats.join(",")} />
+              Attach original · {uploadLabel(upload)}
+              <input
+                type="file"
+                disabled={!upload.formats.length}
+                name="file"
+                accept={upload.formats.join(",")}
+              />
             </label>
           )}
         {(review || entry.status === "verified") && (
@@ -332,6 +357,7 @@ function RecordFields({ kind, data }: { kind: string; data: Data }) {
 }
 
 function DocumentUpload({
+  upload,
   kind,
   profileId,
   close,
@@ -340,10 +366,12 @@ function DocumentUpload({
 }: {
   kind: string;
   profileId: string;
+  upload: UploadPolicy;
   close: () => void;
   done: () => Promise<void>;
   manual: () => void;
 }) {
+  const [authorized, authorize] = useState(false);
   const [file, select] = useState<File>();
   const [draft, show] = useState<Data>();
   const [image, preview] = useState("");
@@ -359,7 +387,11 @@ function DocumentUpload({
     select(next);
     show(undefined);
     run(async () => {
-      const result = await api("previewDocument", { profileId, kind }, next);
+      const result = await api(
+        "previewDocument",
+        { profileId, kind, aiConsent: "document-v1" },
+        next,
+      );
       show(result);
     });
   }
@@ -377,18 +409,34 @@ function DocumentUpload({
           Selecting a file sends it to Gemini for extraction. Review the details
           below before adding it to your history.
         </p>
+        {!file && (
+          <>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={authorized}
+                onChange={(e) => authorize(e.target.checked)}
+              />
+              I agree to send this document, including any personal details, to
+              Gemini for extraction.
+            </label>
+            <button type="button" onClick={manual}>
+              Enter manually without AI
+            </button>
+          </>
+        )}
         <label className="panel bg-teal-50">
           Choose a photo or PDF
           <input
             type="file"
-            disabled={busy}
-            accept={formats.join(",")}
+            disabled={busy || !authorized || !upload.formats.length}
+            accept={upload.formats.join(",")}
             onChange={(e) => {
               const next = e.target.files?.[0];
               if (next) extract(next);
             }}
           />
-          <small>JPEG, PNG, WebP or PDF • up to 4 MB</small>
+          <small>{uploadLabel(upload)}</small>
         </label>
         {file &&
           image &&
@@ -434,6 +482,7 @@ function DocumentUpload({
                     profileId,
                     kind,
                     ...draft,
+                    localTime: form.get("date"),
                     date: new Date(String(form.get("date"))).toISOString(),
                     data: Object.fromEntries(
                       [...fields[kind], "Medicine use"].map((key) => [

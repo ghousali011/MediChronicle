@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { drainCleanup } from "../../../lib/storage";
 import { dayKey } from "../../../lib/care";
 import { db } from "../../../lib/db";
 import { emailReady } from "../../../lib/reminders";
@@ -5,10 +7,15 @@ import { sendReminder } from "../../../lib/mail";
 export const maxDuration = 120;
 export async function GET(request: Request) {
   if (
-    !emailReady() ||
+    (process.env.CRON_SECRET?.length ?? 0) < 16 ||
     request.headers.get("authorization") !== "Bearer " + process.env.CRON_SECRET
   )
     return new Response(null, { status: 401 });
+  await drainCleanup().catch(() =>
+    console.warn("Unable to run file cleanup. Verify database migrations."),
+  );
+  if (!emailReady())
+    return Response.json({ sent: 0, failed: 0, emailConfigured: false });
   const today = dayKey();
   const sending = "sending " + today,
     delivered = "sent " + today;
@@ -27,7 +34,15 @@ export async function GET(request: Request) {
   const due = await db.entry.findMany({
     where: {
       kind: "Reminder",
-      ...eligible,
+      AND: [
+        eligible,
+        {
+          OR: [
+            { data: { path: ["until"], equals: Prisma.AnyNull } },
+            { data: { path: ["until"], gte: today } },
+          ],
+        },
+      ],
       date: { lte: new Date() },
       profile: { account: { verified: true, admin: false, suspended: false } },
     },

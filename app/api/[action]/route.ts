@@ -29,9 +29,15 @@ export async function POST(
       .record(z.string(), z.unknown())
       .parse(form ? JSON.parse(String(form.get("body"))) : await req.json());
     if (
-      ["register", "login", "logout", "reset", "verify", "forgot"].includes(
-        action,
-      )
+      [
+        "adminCode",
+        "register",
+        "login",
+        "logout",
+        "reset",
+        "verify",
+        "forgot",
+      ].includes(action)
     )
       return json(await auth(action, b));
     const user = await current();
@@ -76,6 +82,32 @@ export async function POST(
     return result instanceof Response ? result : json(result);
   } catch (err) {
     if (err instanceof Problem) return json({ error: err.message }, err.status);
+    if (err instanceof z.ZodError) {
+      const path = err.issues[0]?.path[0];
+      const field =
+        typeof path === "string" &&
+        [
+          "name",
+          "email",
+          "password",
+          "question",
+          "date",
+          "until",
+          "formats",
+          "limit",
+          "minutes",
+          "code",
+          "title",
+          "localTime",
+        ].includes(path)
+          ? path
+          : "";
+      if (field)
+        return json(
+          { error: "Check the " + field + " field and try again." },
+          400,
+        );
+    }
     if (err instanceof z.ZodError || err instanceof SyntaxError)
       return json({ error: "Check the supplied fields and try again." }, 400);
     return json(

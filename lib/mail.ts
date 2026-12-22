@@ -91,3 +91,17 @@ export async function sendReminder(to: string) {
       "\nManage your reminders in Care plan.",
   });
 }
+
+export async function sendAdminCode(to: string, code: string) {
+  const mail = mailConfig();
+  check(mail, "Administrator sign-in requires SMTP delivery.", 503);
+  await nodemailer.createTransport(mail.options).sendMail({
+    from: { name: "MediChronicle", address: mail.from },
+    to,
+    subject: "MediChronicle administrator sign-in",
+    text:
+      "Your sign-in code is " +
+      code +
+      ". It expires in 5 minutes. Never share this code. If you did not sign in, change your password immediately.",
+  });
+}

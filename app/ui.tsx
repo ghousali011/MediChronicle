@@ -9,6 +9,7 @@ export async function api(action: string, body: Data = {}, file?: File) {
     form.set("file", file);
   }
   const r = await fetch("/api/" + action, {
+    signal: action === "heartbeat" ? AbortSignal.timeout(6000) : undefined,
     method: "POST",
     headers: {
       "x-mc": "1",
@@ -28,7 +29,13 @@ export async function api(action: string, body: Data = {}, file?: File) {
     .catch(() => ({ error: "Request failed (" + r.status + ")" }));
   if (r.status === 401 && !["me", "login"].includes(action))
     location.replace("/");
-  if (!r.ok) throw Error(out.error);
+  if (!r.ok)
+    throw Object.assign(
+      Error(
+        r.status === 413 ? "Upload too large. Check the file size." : out.error,
+      ),
+      { status: r.status },
+    );
   return out;
 }
 export function download(blob: Blob, name: string) {

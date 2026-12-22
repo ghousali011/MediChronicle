@@ -1,5 +1,6 @@
 import {
   memoryDraft,
+  localResponse,
   urgentWarning,
   terms,
   conceptsFor,
@@ -25,7 +26,9 @@ export default function Assistant({
   reload: () => Promise<void>;
   source: (id: string) => void;
 }) {
+  const [authorized, authorize] = useState(false);
   const [recall, allow] = useState(false);
+  const versions = new Map(records.map((e) => [e.id, e.version]));
   const memories = records.filter((e) => e.kind === "Memory");
   const [findMemory, setFindMemory] = useState("");
   const pending = chats.filter((c) => c.data.draft && !c.data.memoryState);
@@ -96,8 +99,19 @@ export default function Assistant({
   }
   function ask(question: string, summary = false) {
     if (busy || !question.trim()) return;
+    const remote = summary || !localResponse(question.trim());
+    if (!authorized && remote) {
+      if (
+        !confirm(
+          "Allow Gemini or Groq to process this profile’s medical history, questions and permitted chat context while the assistant is open?",
+        )
+      )
+        return;
+      authorize(true);
+    }
     run(async () => {
       const reply = await api("ask", {
+        aiConsent: remote ? "chat-v1" : undefined,
         profileId,
         thread: active || undefined,
         question,
@@ -344,11 +358,22 @@ export default function Assistant({
                         ))}
                     </>
                   )}
-                  {d.links?.map((link: string, i: number) => (
-                    <button key={link} onClick={() => source(link)}>
-                      Source {d.sources[i]}
-                    </button>
-                  ))}
+                  {d.links?.map((link: string, i: number) =>
+                    !versions.has(link) ? (
+                      <small key={link}>Source {d.sources[i]} removed</small>
+                    ) : d.sourceVersions?.[i] &&
+                      versions.get(link) !== d.sourceVersions[i] ? (
+                      <small key={link}>
+                        Source {d.sources[i]} changed. Ask again for current
+                        information.
+                      </small>
+                    ) : (
+                      <button key={link} onClick={() => source(link)}>
+                        Source {d.sources[i]}
+                        {!d.sourceVersions?.[i] && " · version unknown"}
+                      </button>
+                    ),
+                  )}
                 </div>
               </article>
             ))}
@@ -415,6 +440,11 @@ export default function Assistant({
             </button>
           </div>
         </form>
+        {authorized && (
+          <button onClick={() => authorize(false)}>
+            Withdraw AI permission for this session
+          </button>
+        )}
         <small>
           Gemini or Groq uses this profile’s health history and up to eight
           recent exchanges in this chat. This AI can miss urgent symptoms. For

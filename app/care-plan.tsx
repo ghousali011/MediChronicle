@@ -199,7 +199,12 @@ export default function CarePlan({
               </div>
             ))}
           {items
-            .filter((e) => e.kind !== "Memory" && e.data["Follow-up"] >= today)
+            .filter(
+              (e) =>
+                e.kind !== "Memory" &&
+                e.data["Follow-up status"] !== "Completed" &&
+                e.data["Follow-up"] >= today,
+            )
             .map((e) => (
               <div key={e.id} className="spread line">
                 <p>

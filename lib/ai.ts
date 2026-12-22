@@ -7,7 +7,7 @@ import {
   randomInt,
 } from "node:crypto";
 import { db, secret, check, settings, Problem } from "./db";
-import { fields, groqModel } from "./fields";
+import { fieldLimit, fields, groqModel } from "./fields";
 import { z } from "zod";
 export function encrypt(value: string) {
   const iv = randomBytes(12),
@@ -186,6 +186,7 @@ export async function generate(
   file?: { mimeType: string; data: string },
   directGroq = false,
   doctor = false,
+  deadline = Date.now() + 95000,
 ) {
   const cfg = await settings();
   const target = cfg.groqTarget ?? groqModel;
@@ -223,7 +224,8 @@ export async function generate(
     );
     return await run(model);
   } catch (error) {
-    if (file || !(error instanceof Problem)) throw error;
+    if (file || !(error instanceof Problem) || error.status === 504)
+      throw error;
     if (ready(groqModel).length) return run(groqModel);
     const cause = permittedFor(groqModel).length
       ? "all keys are cooling down"
@@ -287,6 +289,12 @@ For current symptoms, prioritize emergency warning signs. If potentially emergen
           instruction
         : rules + instruction;
     for (let retry = 0; keys.length && retry < 6; retry++) {
+      const timeout = Math.min(18000, deadline - Date.now());
+      check(
+        timeout > 1000,
+        "AI time limit reached. Please retry or choose a smaller date range.",
+        504,
+      );
       const preferred = keys.findIndex((k) => k.id === pref?.key);
       const [k] = keys.splice(
         preferred < 0 ? randomInt(keys.length) : preferred,
@@ -309,6 +317,7 @@ For current symptoms, prioritize emergency warning signs. If potentially emergen
             target,
             extract ? system + " " + memoryInstruction : system,
             JSON.stringify({ style: cfg.prompts[task], input }),
+            timeout,
           );
           outcome = reply.outcome;
           tokens = reply.tokens;
@@ -322,7 +331,7 @@ For current symptoms, prioritize emergency warning signs. If potentially emergen
             method: "POST",
             headers,
             redirect: "error",
-            signal: AbortSignal.timeout(18000),
+            signal: AbortSignal.timeout(timeout),
             body: JSON.stringify({
               systemInstruction: {
                 parts: [
@@ -365,7 +374,7 @@ For current symptoms, prioritize emergency warning signs. If potentially emergen
                     f,
                     z
                       .string()
-                      .max(50000)
+                      .max(fieldLimit(task))
                       .nullish()
                       .transform((v) => v ?? ""),
                   ]),
@@ -446,6 +455,7 @@ async function groqRequest(
   model: string,
   instruction: string,
   content: string,
+  timeout = 18000,
 ) {
   const response = await fetch(
     "https://api.groq.com/openai/v1/chat/completions",
@@ -453,7 +463,7 @@ async function groqRequest(
       method: "POST",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(timeout),
       headers: {
         Authorization: "Bearer " + key,
         "Content-Type": "application/json",
