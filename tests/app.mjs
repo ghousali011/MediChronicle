@@ -875,6 +875,19 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
           file("switch"),
         );
         assert.equal(result.extraction.Laboratory, "Synthetic");
+        const recovered = await a(
+          "previewDocument",
+          { profileId, kind: "Lab" },
+          200,
+          file("timeout-fallback"),
+        );
+        assert.equal(recovered.extraction.Laboratory, "Synthetic");
+        const { usage } = await admin("overview");
+        const [fallback, primary] = usage.filter((r) => r.task === "Lab");
+        assert.equal(primary.outcome, "timeout");
+        assert.equal(fallback.outcome, "success");
+        assert.equal(fallback.retry, 1);
+        assert.notEqual(primary.key, fallback.key);
       } finally {
         await admin("configure", { data: config });
       }

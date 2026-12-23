@@ -1,4 +1,5 @@
 "use client";
+import { attemptLimit } from "../../lib/ai-time";
 import { Security } from "../security";
 import { Operations, Audit } from "./operations";
 import Gemini from "./gemini";
@@ -292,12 +293,18 @@ export default function Admin() {
                   "No active preference"}
               </p>
             ))}
+            <p>
+              Current time limits per attempt · Chat{" "}
+              {attemptLimit("Question") / 1000}s · Prescription{" "}
+              {attemptLimit("Prescription") / 1000}s · Lab and summaries{" "}
+              {attemptLimit("Lab") / 1000}s. Retries share the remaining time.
+            </p>
             {usage.map((r: Data) => (
               <div className="panel" key={r.id}>
                 {date(r.at)} · {r.task} · {r.model} ·{" "}
                 {keys.find((k: Data) => k.id === r.key)?.label || "Deleted key"}{" "}
-                · {r.outcome} · {r.latency} ms · retry {r.retry} · {r.tokens}{" "}
-                tokens
+                · {r.outcome} · {r.latency} ms · attempt {r.retry + 1} ·{" "}
+                {r.tokens ? r.tokens + " tokens" : "Token usage unavailable"}
               </div>
             ))}
           </>

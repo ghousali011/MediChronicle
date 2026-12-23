@@ -1,3 +1,4 @@
+import { generationBudget } from "./ai-time";
 import {
   lines,
   revision,
@@ -168,7 +169,7 @@ async function answerHistory(
   focus?: string,
   earlier: string[] = [],
 ) {
-  const deadline = Date.now() + 95000;
+  const deadline = Date.now() + generationBudget;
   const plan =
     task === "Question"
       ? intent(question)

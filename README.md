@@ -174,6 +174,12 @@ In **AI provider keys → Model routing → Groq text fallback**, check the read
 
 For text requests, an invalid or disabled Gemini assignment or a lack of eligible Gemini keys routes directly to ready Groq keys. Gemini timeouts, network failures, server errors and unavailable models switch providers without waiting for every Gemini key to retry. Key-specific errors such as quota exhaustion still allow Gemini key rotation. An answer saying information is unavailable in the medical history is a valid response and does not trigger fallback.
 
+### AI time limits
+
+Chat attempts have up to 30 seconds, prescription extraction 45 seconds, and lab extraction and patient or doctor summaries 60 seconds. All attempts and history batches share a 95-second generation deadline within the API route’s 120-second limit. For example, after a lab timeout at 60 seconds, the fallback has at most 35 seconds left. Each generation call allows at most six attempts across keys and providers and prefers an unused eligible key during fallback. A timeout can still incur provider charges even if token usage is unavailable.
+
+Run `SLOW_DOCUMENT_TEST=1 npm test` with the isolated test database to exercise a simulated timeout followed by a 19-second successful lab response.
+
 ### Health companion pilot
 
 Patient chat can suggest a memory in the normal AI reply, with no extra generation request. This does not retrain the model. Suggestions are stored with the private chat, outside the clinical timeline. Local rules also identify some symptom and medication reports. Medication, effect and reaction suggestions must occur in a direct quotation of the patient’s own message. A text match does not verify the clinical meaning.

@@ -314,6 +314,14 @@ global.fetch = async (url, options) => {
       !body.includes("Return only one JSON object.")
     )
       return respond("{");
+    if (marker.endsWith("timeout-fallback")) {
+      if (!url.includes("gemini-other:"))
+        throw new DOMException("Timed out", "TimeoutError");
+      if (process.env.SLOW_DOCUMENT_TEST) {
+        await new Promise((resolve) => setTimeout(resolve, 19000));
+        options.signal.throwIfAborted();
+      }
+    }
     if (marker.endsWith("switch") && !url.includes("gemini-other:"))
       return respond("bad");
     if (marker.endsWith("partial"))
