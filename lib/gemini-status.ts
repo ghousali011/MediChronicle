@@ -13,6 +13,12 @@ export const failures: Record<string, string> = {
   timeout: "Gemini timed out. Try again or choose a faster model.",
   request: "Gemini rejected the request. Check model input and JSON support.",
   refused: "Gemini declined the request.",
+  documentFormat:
+    "Gemini returned unreadable document data. Retry or enter details manually.",
+  empty:
+    "Gemini found no usable document details. Try a clearer scan or enter details manually.",
+  truncated:
+    "Gemini stopped before finishing the document. Try a shorter PDF or enter details manually.",
   malformed: "Gemini did not return the expected structured response.",
   decrypt:
     "The saved key cannot be decrypted. Restore KEY_SECRET or replace this key.",

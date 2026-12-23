@@ -264,7 +264,10 @@ global.fetch = async (url, options) => {
       ],
     });
   }
-  if (url.endsWith("/gemini-other:generateContent")) {
+  if (
+    !body.includes("inlineData") &&
+    url.endsWith("/gemini-other:generateContent")
+  ) {
     return Response.json({
       candidates: [
         {
@@ -290,6 +293,47 @@ global.fetch = async (url, options) => {
   if (body.includes("bad key")) return Response.json({}, { status: 401 });
   if (body.includes("safety test"))
     return Response.json({ candidates: [{ finishReason: "SAFETY" }] });
+  if (body.includes("inlineData")) {
+    const schema = generation.responseSchema;
+    if (
+      !schema?.required.includes("OCR") ||
+      schema.properties.items.items.properties.name.type !== "STRING"
+    )
+      return Response.json({}, { status: 400 });
+    const marker = Buffer.from(
+      JSON.parse(body).contents[0].parts[1].inlineData.data,
+      "base64",
+    ).toString();
+    const respond = (text) =>
+      Response.json({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
+      });
+    if (marker.endsWith("always-empty")) return respond("{}");
+    if (
+      marker.endsWith("retry") &&
+      !body.includes("Return only one JSON object.")
+    )
+      return respond("{");
+    if (marker.endsWith("switch") && !url.includes("gemini-other:"))
+      return respond("bad");
+    if (marker.endsWith("partial"))
+      return respond(
+        JSON.stringify(
+          schema.properties.Results
+            ? {
+                Results: [{ test: "Hb", value: 0, unit: "g/dL" }],
+                Notes: { sample: "synthetic" },
+                Specimen: 5,
+              }
+            : {
+                Medicines: [
+                  { medicine: "Example", strength: 2, use: "Completed" },
+                ],
+                Instructions: ["one", "two"],
+              },
+        ),
+      );
+  }
   const lab = {
     items: [{ name: "Hb", value: "14.2", unit: "g/dL" }],
     Laboratory: "Synthetic",

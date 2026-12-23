@@ -803,6 +803,84 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "document schema, partial rows, recovery, manual provenance and vision fallback",
+    async () => {
+      const a = session();
+      await register(a, user());
+      const profileId = (await a("home")).profiles[0].id;
+      const file = (id) =>
+        new File(["%PDF-1.4 " + id], "test.pdf", { type: "application/pdf" });
+      for (const kind of ["Lab", "Prescription"]) {
+        const doc = { profileId, kind };
+        const { extraction } = await a(
+          "previewDocument",
+          doc,
+          200,
+          file("partial"),
+        );
+        assert.match(extraction.Uncertainty, /transcription unavailable/);
+        const [row] = JSON.parse(extraction.Items);
+        assert.equal(row.use, undefined);
+        if (kind === "Lab") {
+          assert.equal(row.value, "0");
+          assert.equal(extraction.Specimen, "5");
+          assert.match(extraction.Notes, /synthetic/);
+        } else {
+          assert.equal(row.strength, "2");
+          assert.equal(extraction.Instructions, "one\ntwo");
+        }
+        assert.ok(
+          (await a("previewDocument", doc, 200, file("retry"))).extraction.OCR,
+        );
+        const count = (await admin("overview")).usage.length;
+        assert.match(
+          (await a("previewDocument", doc, 422, file("always-empty"))).error,
+          /no usable/,
+        );
+        assert.equal((await admin("overview")).usage.length, count + 2);
+        const manual = {
+          ...doc,
+          date: "2026-02-05T12:00:00Z",
+          manual: true,
+          data: { Notes: "Reviewed manually" },
+        };
+        await a(
+          "addDocument",
+          { ...manual, extraction: { OCR: "forged" } },
+          409,
+          file("partial"),
+        );
+        const saved = await a("addDocument", manual, 200, file("partial"));
+        assert.equal(saved.status, "manual");
+        assert.equal(saved.extraction, null);
+        assert.equal(
+          await a("file", { profileId, id: saved.id }),
+          "%PDF-1.4 partial",
+        );
+        await a("delete", { profileId, id: saved.id });
+      }
+      const { config } = await admin("overview");
+      await admin("configure", {
+        data: {
+          ...config,
+          models: [...config.models, "gemini-other"],
+          mapping: { ...config.mapping, Prescription: "gemini-other" },
+        },
+      });
+      try {
+        const result = await a(
+          "previewDocument",
+          { profileId, kind: "Lab" },
+          200,
+          file("switch"),
+        );
+        assert.equal(result.extraction.Laboratory, "Synthetic");
+      } finally {
+        await admin("configure", { data: config });
+      }
+    },
+  );
+  await t.test(
     "file-only previews are private and corrections persist only on Add",
     async () => {
       for (const kind of ["Prescription", "Lab"]) {

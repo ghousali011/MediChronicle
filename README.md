@@ -96,7 +96,9 @@ For Vercel set STORAGE_PROVIDER=r2 and configure R2. An unset provider retains t
 
 ## Prescription and lab review
 
-Selecting a file sends it to the authenticated server and Gemini for extraction. Closing the editor discards the preview. The app sends the original file again on Add, checks the extraction against the file and profile, and saves the private original, extracted text and reviewed details. Only saved records appear in the timeline and history assistant or can be selected for sharing. If the date is unreadable, check the highlighted upload-time fallback. If extraction fails, retry or enter the details manually.
+Selecting a file sends it to the authenticated server and Gemini for extraction. Closing the editor discards the preview. The app sends the original file again on Add, checks the extraction against the file and profile, and saves the private original, extracted text and reviewed details. Only saved records appear in the timeline and history assistant or can be selected for sharing. If the date is unreadable, check the highlighted upload-time fallback. If extraction fails, choose **Retry extraction** or **Enter manually and keep file**. Manual records keep the attachment and carry no AI verification or transcription.
+
+Gemini uses a separate response schema for each document type. Partial drafts warn about missing transcription or incomplete rows. Compare every value, unit and medicine against the original before saving. A malformed, empty or truncated result triggers one recovery attempt, which can incur another provider charge. To enable model fallback, assign two different image and PDF capable Gemini models to Lab and Prescription, with enabled keys. Each task uses its assigned model first and can use the other document model for recovery. With one model, format recovery retries that model. Safety refusals stop processing. Files are never sent to Groq.
 
 ## Provision services
 

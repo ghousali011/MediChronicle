@@ -606,9 +606,14 @@ export async function patient(
       );
       return { extraction, proof: seal(extraction) };
     }
-    const extraction = z.record(z.string(), z.string()).parse(b.extraction);
+    const manual = b.manual === true;
+    const extraction = manual
+      ? undefined
+      : z.record(z.string(), z.string()).parse(b.extraction);
     check(
-      b.proof === seal(extraction),
+      manual
+        ? b.proof === undefined && b.extraction === undefined
+        : b.proof === seal(extraction),
       "This preview no longer matches the file. Please extract it again.",
       409,
     );
@@ -629,9 +634,9 @@ export async function patient(
           date,
           data,
           extraction,
-          status: "verified",
-          verifiedAt: new Date(),
-          verifiedBy: owner,
+          status: manual ? "manual" : "verified",
+          verifiedAt: manual ? undefined : new Date(),
+          verifiedBy: manual ? undefined : owner,
         },
       });
     } catch (err) {

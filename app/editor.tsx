@@ -422,8 +422,9 @@ function DocumentUpload({
     let cancelled = false;
     async function processFile() {
       const job = pending!;
+      let prepared = job.file;
       try {
-        const prepared =
+        prepared =
           compress && job.file.type.startsWith("image/")
             ? await photo(job.file)
             : job.file;
@@ -448,6 +449,7 @@ function DocumentUpload({
               j === job
                 ? {
                     ...job,
+                    file: prepared,
                     error:
                       error instanceof Error
                         ? error.message
@@ -490,7 +492,7 @@ function DocumentUpload({
     " failed · " +
     jobs.length +
     " remaining";
-  const data = draft?.extraction;
+  const data = draft?.manual ? {} : draft?.extraction;
   const date = local(data?.Date);
   return (
     <>
@@ -624,6 +626,20 @@ function DocumentUpload({
                 >
                   Retry extraction
                 </button>
+                {file.size <= upload.limit * 1000000 &&
+                  upload.formats.includes(file.type) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        update((list) => [
+                          { file, draft: { manual: true } },
+                          ...list.slice(1),
+                        ])
+                      }
+                    >
+                      Enter manually and keep file
+                    </button>
+                  )}
               </div>
             ) : (
               <div role="status">Extracting details with Gemini…</div>
@@ -662,18 +678,24 @@ function DocumentUpload({
                 });
               }}
             >
-              <h3>Review extracted details</h3>
-              <div className="panel bg-amber-50">
-                <strong>AI draft • Check against the original</strong>
-                <p>
-                  {data.Uncertainty ||
-                    "Check for missing or misread information."}
-                </p>
-                <details>
-                  <summary>Original transcription</summary>
-                  <p>{data.OCR}</p>
-                </details>
-              </div>
+              {draft.manual ? (
+                <h3>Enter details from the original</h3>
+              ) : (
+                <>
+                  <h3>Review extracted details</h3>
+                  <div className="panel bg-amber-50">
+                    <strong>AI draft • Check against the original</strong>
+                    <p>
+                      {data.Uncertainty ||
+                        "Check for missing or misread information."}
+                    </p>
+                    <details>
+                      <summary>Original transcription</summary>
+                      <p>{data.OCR || "Transcription unavailable"}</p>
+                    </details>
+                  </div>
+                </>
+              )}
               <label>
                 Document date and time
                 <input
