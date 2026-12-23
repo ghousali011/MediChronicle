@@ -6,7 +6,7 @@ import { admin } from "../../../lib/admin";
 import { patient, shared } from "../../../lib/history";
 import { Problem, check, throttle } from "../../../lib/db";
 import { z } from "zod";
-export const maxDuration = 120;
+export const maxDuration = 300;
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ action: string }> },

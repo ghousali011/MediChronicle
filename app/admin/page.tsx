@@ -296,8 +296,10 @@ export default function Admin() {
             <p>
               Current time limits per attempt · Chat{" "}
               {attemptLimit("Question") / 1000}s · Prescription{" "}
-              {attemptLimit("Prescription") / 1000}s · Lab and summaries{" "}
-              {attemptLimit("Lab") / 1000}s. Retries share the remaining time.
+              {attemptLimit("Prescription") / 1000}s · Lab{" "}
+              {attemptLimit("Lab") / 1000}s · Summaries{" "}
+              {attemptLimit("Summary") / 1000}s. Document reading, formatting
+              and repair share 270 seconds including retries.
             </p>
             {usage.map((r: Data) => (
               <div className="panel" key={r.id}>

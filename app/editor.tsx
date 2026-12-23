@@ -421,8 +421,9 @@ function DocumentUpload({
   manual: () => void;
 }) {
   const [groq, allowGroq] = useState(false);
+  const [fileOnly, setFileOnly] = useState(false);
   const [authorized, authorize] = useState(false);
-  type Job = { file: File; draft?: Data; error?: string };
+  type Job = { file: File; readyOnly?: boolean; draft?: Data; error?: string };
   const [jobs, update] = useState<Job[]>([]);
   const [hidden, minimize] = useState(false);
   const [compress, optimize] = useState(false);
@@ -453,7 +454,7 @@ function DocumentUpload({
     window.addEventListener("beforeunload", warnLeave);
     return () => window.removeEventListener("beforeunload", warnLeave);
   }, [file]);
-  const pending = jobs.find((j) => !j.draft && !j.error);
+  const pending = jobs.find((j) => !j.readyOnly && !j.draft && !j.error);
   useEffect(() => {
     if (!pending) return;
     let cancelled = false;
@@ -468,6 +469,14 @@ function DocumentUpload({
         if (cancelled) return;
         if (prepared.size > upload.limit * 1000000)
           throw Error("File exceeds the upload limit.");
+        if (fileOnly) {
+          update((list) =>
+            list.map((j) =>
+              j === job ? { file: prepared, readyOnly: true } : j,
+            ),
+          );
+          return;
+        }
         const result = await api(
           "previewDocument",
           {
@@ -506,7 +515,7 @@ function DocumentUpload({
     return () => {
       cancelled = true;
     };
-  }, [pending, compress, profileId, kind, upload.limit, groq]);
+  }, [pending, compress, profileId, kind, upload.limit, groq, fileOnly]);
   function enqueue(input: HTMLInputElement) {
     const files = Array.from(input.files || []);
     input.value = "";
@@ -516,6 +525,13 @@ function DocumentUpload({
     }
     warn("");
     update(files.map((file) => ({ file })));
+  }
+  async function advance() {
+    if (jobs.length === 1) await done();
+    else {
+      update((list) => list.slice(1));
+      document.querySelector("dialog[open]")?.scrollTo(0, 0);
+    }
   }
   function discard() {
     if (
@@ -528,7 +544,7 @@ function DocumentUpload({
       close();
   }
   const status =
-    jobs.filter((j) => j.draft).length +
+    jobs.filter((j) => j.draft || j.readyOnly).length +
     " ready · " +
     jobs.filter((j) => j.error).length +
     " failed · " +
@@ -546,11 +562,32 @@ function DocumentUpload({
       <Modal hidden={hidden} close={discard}>
         <h2>Upload {title}</h2>
         <div className="stack mt-5">
-          <p>
-            Selecting a file sends it to Gemini for extraction. Review the
-            details below before adding it to your history.
-          </p>
           {!file && (
+            <div className="row">
+              <button
+                type="button"
+                className={!fileOnly ? "primary" : ""}
+                aria-pressed={!fileOnly}
+                onClick={() => setFileOnly(false)}
+              >
+                Extract with AI
+              </button>
+              <button
+                type="button"
+                className={fileOnly ? "primary" : ""}
+                aria-pressed={fileOnly}
+                onClick={() => setFileOnly(true)}
+              >
+                Add without extraction
+              </button>
+            </div>
+          )}
+          <p>
+            {fileOnly
+              ? "Save a private image or PDF with the upload date. No AI or details required. You can extract it later."
+              : "Selecting a file sends it to Gemini for extraction. Review the details before adding it to your history."}
+          </p>
+          {!file && !fileOnly && (
             <>
               <label className="row">
                 <input
@@ -593,7 +630,9 @@ function DocumentUpload({
                 <input
                   type="file"
                   multiple
-                  disabled={!authorized || !upload.formats.length}
+                  disabled={
+                    (!fileOnly && !authorized) || !upload.formats.length
+                  }
                   accept={upload.formats.join(",")}
                   onChange={(e) => enqueue(e.target)}
                 />
@@ -606,7 +645,7 @@ function DocumentUpload({
                     type="file"
                     capture="environment"
                     accept="image/jpeg"
-                    disabled={!authorized}
+                    disabled={!fileOnly && !authorized}
                     onChange={(e) => enqueue(e.target)}
                   />
                 </label>
@@ -638,7 +677,9 @@ function DocumentUpload({
                 )}
               </div>
               <small>
-                Keep this tab open. Review and add each draft separately.
+                {fileOnly
+                  ? "Save each file separately."
+                  : "Keep this tab open. Review and add each draft separately."}
               </small>
             </>
           )}
@@ -678,6 +719,33 @@ function DocumentUpload({
               {notice}
               {busy && <div role="status">Saving your record…</div>}
               {file &&
+                (!fileOnly || current.readyOnly) &&
+                file.size <= upload.limit * 1000000 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={fileOnly ? "primary" : ""}
+                      onClick={() =>
+                        run(async () => {
+                          await api("saveOriginal", { profileId, kind }, file);
+                          await advance();
+                        })
+                      }
+                    >
+                      {fileOnly ? "Save file" : "Add without extraction"}
+                    </button>
+                    {!fileOnly && (
+                      <small>
+                        Save only the file using the upload date. Draft edits
+                        will be discarded. AI requests already sent may still
+                        finish.
+                      </small>
+                    )}
+                  </>
+                )}
+              {file &&
+                !current.readyOnly &&
                 !draft &&
                 (current.error ? (
                   <div>
@@ -687,12 +755,14 @@ function DocumentUpload({
                         update((list) => [{ file }, ...list.slice(1)])
                       }
                     >
-                      Retry extraction
+                      {fileOnly ? "Retry preparation" : "Retry extraction"}
                     </button>
-                    {file.size <= upload.limit * 1000000 &&
+                    {!fileOnly &&
+                      file.size <= upload.limit * 1000000 &&
                       upload.formats.includes(file.type) && (
                         <button
                           type="button"
+                          disabled={busy}
                           onClick={() =>
                             update((list) => [
                               { file, draft: { manual: true } },
@@ -705,7 +775,11 @@ function DocumentUpload({
                       )}
                   </div>
                 ) : (
-                  <div role="status">Extracting details with Gemini…</div>
+                  <div role="status">
+                    {fileOnly
+                      ? "Preparing file…"
+                      : "Extracting details with Gemini…"}
+                  </div>
                 ))}
               {draft && file && (
                 <form
@@ -735,11 +809,7 @@ function DocumentUpload({
                         },
                         file,
                       );
-                      if (jobs.length === 1) await done();
-                      else {
-                        update((list) => list.slice(1));
-                        document.querySelector("dialog[open]")?.scrollTo(0, 0);
-                      }
+                      await advance();
                     });
                   }}
                 >

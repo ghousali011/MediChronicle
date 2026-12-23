@@ -953,6 +953,31 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "file-only upload needs no clinical data or AI and preserves original bytes",
+    async () => {
+      const calls = readFileSync(callLog, "utf8");
+      for (const kind of ["Prescription", "Lab"]) {
+        const request = { profileId, kind };
+        const pdf = "%PDF-1.4 private " + kind;
+        const file = new File([pdf], "private.pdf", {
+          type: "application/pdf",
+        });
+        await b("saveOriginal", request, 403, file);
+        await a("saveOriginal", request, 400);
+        const saved = await a("saveOriginal", request, 200, file);
+        assert.equal(saved.status, "File only");
+        assert.equal(saved.extraction, null);
+        assert.equal(saved.verifiedAt, null);
+        assert.ok(Math.abs(Date.now() - Date.parse(saved.date)) < 30000);
+        const req = { profileId, id: saved.id };
+        assert.equal(await a("file", req), pdf);
+        await b("file", req, 403);
+        await a("delete", req);
+      }
+      assert.equal(readFileSync(callLog, "utf8"), calls);
+    },
+  );
+  await t.test(
     "file-only previews are private and corrections persist only on Add",
     async () => {
       for (const kind of ["Prescription", "Lab"]) {

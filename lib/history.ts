@@ -1072,18 +1072,27 @@ export async function patient(
     });
     return { ok: true };
   }
-  if (action === "create") {
-    const kind = z.enum(kinds).parse(b.kind),
-      date = z.coerce.date().parse(b.date),
+  if (action === "create" || action === "saveOriginal") {
+    const original = action === "saveOriginal";
+    if (original) check(file, "Choose an image or PDF", 400);
+    const kind = original
+        ? z.enum(["Prescription", "Lab"]).parse(b.kind)
+        : z.enum(kinds).parse(b.kind),
+      date = original ? new Date() : z.coerce.date().parse(b.date),
       id = randomUUID();
-    const structured = await structure(kind, profileId, b);
-    const data =
-      file &&
-      !structured.data.Medicines &&
-      !structured.data.Results &&
-      Object.values(z.record(z.string(), z.string()).parse(b.data)).every(
-        (v) => !v.trim(),
-      )
+    const structured = await structure(
+      kind,
+      profileId,
+      original ? { data: {} } : b,
+    );
+    const data = original
+      ? { Notes: "Original file only · Upload date shown" }
+      : file &&
+          !structured.data.Medicines &&
+          !structured.data.Results &&
+          Object.values(z.record(z.string(), z.string()).parse(b.data)).every(
+            (v) => !v.trim(),
+          )
         ? { Notes: "Uploaded " + kind }
         : eventData(kind, structured.data, b);
     const mime = file ? await upload(id, kind, file) : null;
@@ -1098,8 +1107,9 @@ export async function patient(
           mime,
           ...structured.extra,
           bytes: file?.size ?? 0,
-          status:
-            mime && ["Lab", "Prescription"].includes(kind)
+          status: original
+            ? "File only"
+            : mime && ["Lab", "Prescription"].includes(kind)
               ? "pending"
               : "manual",
         },

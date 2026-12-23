@@ -88,7 +88,7 @@ STORAGE_PROVIDER=local
 LOCAL_UPLOAD_DIR=./uploads
 ```
 
-Attach a JPEG, PNG, WebP or PDF to a record. Selecting a prescription or lab file immediately sends it to Gemini. For offline storage testing, attach a file to a visit or document instead. The server creates uploads/prescriptions, uploads/lab-reports and uploads/documents as needed. Files use random record IDs. PostgreSQL still holds metadata, ownership and sharing permissions. Download originals from the timeline. Deleting a record removes its file.
+Attach a JPEG, PNG, WebP or PDF to a record. In Extract with AI mode, choosing a prescription or lab file sends it to Gemini. For offline storage testing, attach a file to a visit or document instead. The server creates uploads/prescriptions, uploads/lab-reports and uploads/documents as needed. Files use random record IDs. PostgreSQL still holds metadata, ownership and sharing permissions. Download originals from the timeline. Deleting a record removes its file.
 
 The uploads folder is ignored by Git. Keep it private and use synthetic data. Local files are ordinary files on disk, so use OS access controls and disk encryption. You can choose a private directory outside the checkout instead. Back up the database and files together.
 
@@ -96,7 +96,9 @@ For Vercel set STORAGE_PROVIDER=r2 and configure R2. An unset provider retains t
 
 ## Prescription and lab review
 
-Selecting a file sends it to the authenticated server and Gemini for extraction. Closing the editor discards the preview. The app sends the original file again on Add, checks the extraction against the file and profile, and saves the private original, extracted text and reviewed details. Only saved records appear in the timeline and history assistant or can be selected for sharing. If the date is unreadable, check the highlighted upload-time fallback. If extraction fails, choose **Retry extraction** or **Enter manually and keep file**. Manual records keep the attachment and carry no AI verification or transcription.
+Choose **Add without extraction** before selecting a file, then **Save file**. This stores the private attachment with its upload date and requires no AI consent or manual details. Use **Reprocess document** later if needed. During or after an extraction attempt you can also choose **Add without extraction** to discard draft details and save just the attachment. Requests already sent may still finish.
+
+In **Extract with AI** mode, selecting a file sends it to the authenticated server and Gemini for extraction. Closing the editor discards the preview. The app sends the original file again on Add, checks the extraction against the file and profile, and saves the private original, extracted text and reviewed details. Only saved records appear in the timeline and history assistant or can be selected for sharing. If the date is unreadable, check the highlighted upload-time fallback. If extraction fails, choose **Retry extraction** or **Enter manually and keep file**. Manual records keep the attachment and carry no AI verification or transcription.
 
 Gemini transcribes images and PDFs. A separate text request structures the transcription. Under **AI provider keys**, Lab and Prescription control the image readers. **Document structuring and repair** can use a different enabled Gemini model. The patient can explicitly allow Groq text fallback for the current upload batch or reprocessing request. Files never go to Groq. AI usage distinguishes the document task, formatting and repair. This workflow can incur additional provider charges.
 
@@ -180,7 +182,7 @@ For text requests, an invalid or disabled Gemini assignment or a lack of eligibl
 
 ### AI time limits
 
-Chat attempts have up to 30 seconds, prescription extraction 45 seconds, and lab extraction and patient or doctor summaries 60 seconds. All attempts and history batches share a 95-second generation deadline within the API route’s 120-second limit. For example, after a lab timeout at 60 seconds, the fallback has at most 35 seconds left. Each generation call allows at most six attempts across keys and providers and prefers an unused eligible key during fallback. A timeout can still incur provider charges even if token usage is unavailable.
+Document reading, formatting, repair and retries share 270 seconds within the 300-second API route. Each document attempt can take up to 120 seconds. Chat and summary attempts retain their 30 and 60 second limits respectively and share a 95-second budget across history batches. Each generation call allows at most six attempts across keys and providers and prefers an unused eligible key during fallback. A timeout can still incur provider charges even if token usage is unavailable.
 
 Run `SLOW_DOCUMENT_TEST=1 npm test` with the isolated test database to exercise a simulated timeout followed by a 19-second successful lab response.
 

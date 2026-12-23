@@ -1,5 +1,5 @@
 import { generate } from "./ai";
-import { generationBudget } from "./ai-time";
+import { documentBudget } from "./ai-time";
 import { Problem } from "./db";
 import { reviewDocument } from "./document-review";
 import { failures } from "./gemini-status";
@@ -10,7 +10,7 @@ export async function processDocument(
   profile: string,
   groq: boolean,
 ) {
-  const deadline = Date.now() + generationBudget;
+  const deadline = Date.now() + documentBudget;
   const first =
     typeof source === "string"
       ? { OCR: source }

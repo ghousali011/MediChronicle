@@ -9,9 +9,18 @@ try {
     timezoneId: "Asia/Karachi",
   });
   p.setDefaultTimeout(8000);
-  let processed = 0;
+  let processed = 0,
+    previews = 0,
+    originals = 0;
   await p.route("**/api/*", async (r) => {
     const action = r.request().url().split("/").pop();
+    if (action === "previewDocument") previews++;
+    if (action === "saveOriginal") {
+      const body = r.request().postDataBuffer().toString();
+      assert.doesNotMatch(body, /"aiConsent"|"extraction"|"data"/);
+      originals++;
+      return r.fulfill({ json: {} });
+    }
     if (action === "file")
       return r.fulfill({
         headers: { "Content-Disposition": "attachment" },
@@ -91,6 +100,28 @@ try {
   await p.locator("dialog button[type=submit]").click();
   await p.getByText("Changes saved").waitFor();
   assert.equal(processed, 3);
+  const start = previews;
+  const single = {
+    name: "three.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4"),
+  };
+  await p.getByText("Upload prescription", { exact: true }).click();
+  await p.getByRole("button", { name: "Add without extraction" }).click();
+  assert.equal(await file.isDisabled(), false);
+  await file.setInputFiles(single);
+  await p.getByRole("button", { name: "Save file", exact: true }).click();
+  await p.locator("dialog[open]").waitFor({ state: "hidden" });
+  assert.equal(previews, start);
+  assert.equal(originals, 1);
+  await p.getByText("Upload lab report", { exact: true }).click();
+  await p.locator("dialog input[type=checkbox]").first().check();
+  await file.setInputFiles(single);
+  await p.getByText("Retry extraction").waitFor();
+  await p.getByRole("button", { name: "Add without extraction" }).click();
+  await p.locator("dialog[open]").waitFor({ state: "hidden" });
+  assert.equal(originals, 2);
+  assert.equal(previews, start + 1);
   await p.getByLabel(/Notifications ·/).click();
   await p.getByText("Manage reminders", { exact: true }).click();
   await p.getByText("Add reminder").click();
