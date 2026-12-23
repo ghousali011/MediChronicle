@@ -19,6 +19,25 @@ global.fetch = async (url, options) => {
       options.body.includes("private-marker")
     )
       return Response.json({}, { status: 400 });
+    if (body.messages[1].content.includes("groq-document")) {
+      if (options.body.includes("inlineData"))
+        return Response.json({}, { status: 400 });
+      return Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                Patient: "Lee",
+                items: [
+                  { name: "Hb", value: "11", unit: "g/dL", range: "12-16" },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    }
     groqLimited ??= key;
     if (groqLimited === key) return Response.json({}, { status: 429 });
     return Response.json({
@@ -51,6 +70,51 @@ global.fetch = async (url, options) => {
   const key = options.headers["x-goog-api-key"];
   const body = options.body;
   const generation = JSON.parse(body).generationConfig;
+  if (generation.responseSchema?.properties?.items) {
+    if (
+      body.includes("inlineData") ||
+      !body.includes("transcription") ||
+      generation.responseSchema.properties.items.items.properties.name.type !==
+        "STRING"
+    )
+      return Response.json({}, { status: 400 });
+    if (body.includes("groq-document"))
+      return Response.json({}, { status: 503 });
+    if (body.includes("repair-document")) {
+      const items = [{ name: "Hb", value: "11", unit: "g/dL", range: "12-16" }];
+      if (body.includes("Correct the listed omissions"))
+        items.push({ name: "MCV", value: "88", unit: "fL", range: "83-101" });
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [{ text: JSON.stringify({ Patient: "Lee", items }) }],
+            },
+          },
+        ],
+      });
+    }
+    const result = generation.responseSchema.properties.Results
+      ? {
+          Laboratory: "Synthetic",
+          Patient: "Lee",
+          items: [{ name: "Hb", value: "14.2", unit: "g/dL", range: "12–16" }],
+        }
+      : {
+          Patient: "Ali",
+          Doctor: "Synthetic Doctor",
+          items: [{ name: "DemoTab", strength: "1 mg", use: "Completed" }],
+        };
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: JSON.stringify(result) }] },
+        },
+      ],
+    });
+  }
   if (
     !body.includes("inlineData") &&
     generation.responseSchema?.properties?.sources?.items?.type !== "INTEGER"
@@ -297,7 +361,7 @@ global.fetch = async (url, options) => {
     const schema = generation.responseSchema;
     if (
       !schema?.required.includes("OCR") ||
-      schema.properties.items.items.properties.name.type !== "STRING"
+      schema.properties.OCR.type !== "STRING"
     )
       return Response.json({}, { status: 400 });
     const marker = Buffer.from(
@@ -308,6 +372,12 @@ global.fetch = async (url, options) => {
       Response.json({
         candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
       });
+    if (marker.endsWith("groq-document") || marker.endsWith("repair-document"))
+      return respond(
+        JSON.stringify({
+          OCR: marker + " Lee\nHb 11 g/dL 12-16\nMCV 88 fL 83-101",
+        }),
+      );
     if (marker.endsWith("always-empty")) return respond("{}");
     if (
       marker.endsWith("retry") &&
@@ -327,7 +397,7 @@ global.fetch = async (url, options) => {
     if (marker.endsWith("partial"))
       return respond(
         JSON.stringify(
-          schema.properties.Results
+          body.includes("Read this Lab")
             ? {
                 Results: [{ test: "Hb", value: 0, unit: "g/dL" }],
                 Notes: { sample: "synthetic" },
@@ -342,27 +412,12 @@ global.fetch = async (url, options) => {
         ),
       );
   }
-  const lab = {
-    items: [{ name: "Hb", value: "14.2", unit: "g/dL" }],
-    Laboratory: "Synthetic",
-    Patient: null,
-    Results: "Sample",
-    Notes: null,
-    Date: null,
-    OCR: "Synthetic Sample",
-    Uncertainty: "Date",
-  };
   const value = body.includes("inlineData")
-    ? body.includes("Doctor, Patient")
-      ? {
-          Doctor: "Synthetic Doctor",
-          Patient: "Ali",
-          items: [{ name: "DemoTab", strength: "1 mg", use: "Completed" }],
-          Medicines: "DemoTab",
-          Date: "2026-02-05",
-          OCR: "Ali DemoTab",
-        }
-      : lab
+    ? {
+        OCR: body.includes("Read this Lab")
+          ? "Synthetic Sample Lee Hb 14.2 g/dL 12–16"
+          : "Synthetic Doctor Ali DemoTab 1 mg",
+      }
     : { answer: key === preferred ? "preferred" : "alternate", sources: [1] };
   return Response.json({
     candidates: [

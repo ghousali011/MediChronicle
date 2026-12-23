@@ -135,6 +135,7 @@ export const formats = [
 // Existing keys use this value as their pool identifier even when the target changes.
 export const groqModel = "qwen/qwen3.8-27b";
 export const defaults = {
+  documentModel: "",
   groqTarget: groqModel,
   limit: 4,
   formats,

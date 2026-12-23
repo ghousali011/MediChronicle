@@ -1,3 +1,4 @@
+import { calendar } from "./document-review";
 import { z } from "zod";
 import { fields, fieldLimit } from "./fields";
 import { describe, itemFields } from "./items";
@@ -13,6 +14,15 @@ function strings(names: readonly string[]) {
     names.map((k) => [k, { type: "STRING", nullable: true }]),
   );
 }
+export const ocrConfig = {
+  temperature: 0,
+  responseMimeType: "application/json",
+  responseSchema: {
+    type: "OBJECT",
+    properties: { OCR: { type: "STRING" }, Uncertainty: { type: "STRING" } },
+    required: ["OCR"],
+  },
+};
 export function documentConfig(kind: string) {
   return {
     temperature: 0,
@@ -20,7 +30,7 @@ export function documentConfig(kind: string) {
     responseSchema: {
       type: "OBJECT",
       properties: {
-        ...strings(keys(kind)),
+        ...strings(keys(kind).filter((k) => k !== "OCR")),
         items: {
           type: "ARRAY",
           items: {
@@ -30,7 +40,7 @@ export function documentConfig(kind: string) {
           },
         },
       },
-      required: ["OCR", "items", kind === "Lab" ? "Results" : "Medicines"],
+      required: ["items", kind === "Lab" ? "Results" : "Medicines"],
     },
   };
 }
@@ -83,8 +93,8 @@ export function parseDocument(kind: string, raw: unknown) {
       out[key] &&
       !z.iso.date().safeParse(out[key]).success
     ) {
-      out[key] = "";
-      warnings.add("Check the " + key + " on the original.");
+      out[key] = calendar(out[key]);
+      if (!out[key]) warnings.add("Check the " + key + " on the original.");
     }
   }
   const rows =

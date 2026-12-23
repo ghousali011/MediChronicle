@@ -1,3 +1,4 @@
+import { processDocument } from "./process-document";
 import { generationBudget } from "./ai-time";
 import {
   lines,
@@ -587,6 +588,22 @@ export async function patient(
       data: { actor: owner, action: "aiConsent " + scope + "-v1" },
     });
   }
+  async function documentDraft(
+    kind: string,
+    source: string | { mimeType: string; data: string },
+  ) {
+    const groq = b.groqConsent === "document-text-v1";
+    if (groq)
+      await db.audit.create({
+        data: { actor: owner, action: "aiConsent document-text-v1" },
+      });
+    return processDocument(
+      kind,
+      source,
+      (profile!.data as Record<string, string>).Name || "",
+      groq,
+    );
+  }
   // Drafts stay in the browser. Bind the untouched extraction to the source
   // bytes and profile so an edited form cannot change the AI provenance.
   if (action === "previewDocument" || action === "addDocument") {
@@ -600,11 +617,10 @@ export async function patient(
       );
     if (action === "previewDocument") {
       await consent("document");
-      const extraction = await generate(
-        kind,
-        {},
-        { mimeType: mime, data: bytes.toString("base64") },
-      );
+      const extraction = await documentDraft(kind, {
+        mimeType: mime,
+        data: bytes.toString("base64"),
+      });
       return { extraction, proof: seal(extraction) };
     }
     const manual = b.manual === true;
@@ -1136,6 +1152,36 @@ export async function patient(
     check(!b.version || b.version === e.version, "File changed", 409);
     return fileResponse(e, await read(e));
   }
+  const proofFor = (draft: Record<string, string>) =>
+    digest(JSON.stringify(["reprocess", profileId, e.id, e.version, draft]));
+  if (action === "reprocess") {
+    check(
+      ["Prescription", "Lab"].includes(e.kind) &&
+        e.mime &&
+        e.status !== "processing" &&
+        b.version === e.version,
+      "Refresh the document and try again",
+      409,
+    );
+    const saved = (e.extraction as Record<string, string> | null)?.OCR;
+    const reuse = b.reuse === true;
+    check(
+      !reuse || (typeof saved === "string" && saved.trim()),
+      "No saved transcription",
+      400,
+    );
+    await consent("document");
+    const extraction = await documentDraft(
+      e.kind,
+      reuse
+        ? saved!
+        : {
+            mimeType: e.mime,
+            data: Buffer.from(await read(e)).toString("base64"),
+          },
+    );
+    return { extraction, reviewProof: proofFor(extraction) };
+  }
   if (
     action === "extract" &&
     e.mime &&
@@ -1154,14 +1200,10 @@ export async function patient(
       },
     });
     try {
-      const result = await generate(
-        e.kind,
-        {},
-        {
-          mimeType: e.mime,
-          data: Buffer.from(await read(e)).toString("base64"),
-        },
-      );
+      const result = await documentDraft(e.kind, {
+        mimeType: e.mime,
+        data: Buffer.from(await read(e)).toString("base64"),
+      });
       return await db.entry.update({
         where: { id: e.id, version },
         data: { extraction: result, status: "unverified" },
@@ -1181,11 +1223,23 @@ export async function patient(
         "Record changed. Reopen it before editing.",
         409,
       );
+    const revised =
+      b.reviewProof === undefined
+        ? undefined
+        : z.record(z.string(), z.string()).parse(b.extraction);
+    if (revised)
+      check(
+        b.confirm === true &&
+          b.version === e.version &&
+          proofFor(revised) === b.reviewProof,
+        "Reopen the draft and review it again",
+        409,
+      );
     const confirm =
       b.confirm === true &&
       ["Prescription", "Lab"].includes(e.kind) &&
-      !!e.extraction &&
-      ["unverified", "verified"].includes(e.status);
+      (!!revised ||
+        (!!e.extraction && ["unverified", "verified"].includes(e.status)));
     check(e.status !== "processing" && (!b.confirm || confirm));
     const structured = await structure(e.kind, profileId, b, e);
     return db.entry.update({
@@ -1193,6 +1247,7 @@ export async function patient(
       data: {
         ...revision(e, owner),
         ...replacements(structured.extra, e, b),
+        extraction: revised,
         data: {
           ...eventData(e.kind, structured.data, b),
           ...(e.kind === "Memory"

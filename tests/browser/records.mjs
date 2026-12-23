@@ -13,6 +13,13 @@ try {
     p.on("pageerror", (err) => console.error(err.message));
     const labs = ["14.2", "14.0", "12", "Negative"].map((value, i) => ({
       id: "L" + i,
+      ...(i === 0
+        ? {
+            mime: "application/pdf",
+            status: "verified",
+            extraction: { OCR: "Sample transcription" },
+          }
+        : {}),
       profileId: "d",
       version: "ver",
       kind: "Lab",
@@ -60,6 +67,22 @@ try {
             ]),
           },
         },
+        reprocess: {
+          reviewProof: "test-proof",
+          extraction: {
+            OCR: "Sample transcription",
+            Date: "2024-10-17T16:55",
+            Items: JSON.stringify(
+              Array.from({ length: 13 }, (_, i) => ({
+                name: "Demo " + i,
+                value: "15",
+                unit: "g/dl",
+                range: "13 - 17",
+                flag: i === 1 ? "L" : "",
+              })),
+            ),
+          },
+        },
         addDocument: {},
         revisions: [],
       };
@@ -70,13 +93,11 @@ try {
     await p.goto("http://127.0.0.1:3169/");
     await p.getByText("Upload prescription", { exact: true }).click();
     await p.locator("dialog input[type=checkbox]").first().check();
-    await p
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "sample.pdf",
-        mimeType: "application/pdf",
-        buffer: Buffer.from("%PDF-1.4"),
-      });
+    await p.locator("input[type=file]").setInputFiles({
+      name: "sample.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4"),
+    });
     await p.getByLabel("Related visit").selectOption("t");
     await p.getByLabel("Reported use").selectOption("Currently taking");
     await p.getByRole("button", { name: "Add medicine", exact: true }).click();
@@ -116,6 +137,24 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await p.getByText("Reprocess document", { exact: true }).click();
+    await p.getByText("Reformat saved text with Gemini").click();
+    await p.locator("dialog .reviewRow").last().waitFor();
+    assert.equal(await p.locator("dialog .reviewRow").count(), 13);
+    assert.equal(await p.locator("dialog .printedFlag").count(), 1);
+    assert.equal(
+      await p.locator("dialog input[name=date]").inputValue(),
+      "2024-10-17T16:55",
+    );
+    await p.getByLabel("Test name").first().fill("Reviewed");
+    await p.locator(".reviewRow").first().getByText("Details").click();
+    await p.locator(".reviewRow").first().getByLabel("Specimen").fill("Blood");
+    assert.ok(
+      await p
+        .locator("dialog")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 2),
+    );
+    await p.keyboard.press("Escape");
     console.log("Passed", width);
     await p.close();
   }

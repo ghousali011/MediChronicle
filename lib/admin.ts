@@ -17,6 +17,7 @@ const config = z.object({
     .array(z.enum(formats))
     .refine((v) => v.every((f) => formats.includes(f))),
   models,
+  documentModel: z.union([modelName, z.literal("")]).default(""),
   mapping: z.record(z.enum(tasks), modelName),
   prompts: z.record(z.enum(tasks), z.string().max(2000)),
 });

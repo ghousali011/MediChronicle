@@ -1,5 +1,5 @@
 import { ItemEditor, VisitSelect, additions } from "./structured";
-import { Data, Modal, api, useTask } from "./ui";
+import { Data, Details, Modal, api, useTask } from "./ui";
 import { fields, kinds } from "../lib/fields";
 import { useState, useEffect } from "react";
 const choices: Data = {
@@ -84,215 +84,251 @@ export default function Editor({
       <h2>
         {review ? "Review AI extraction" : (entry.id ? "Edit " : "Add ") + kind}
       </h2>
-      <form
-        key={kind + entry.status}
-        className="stack mt-5"
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          const f = new FormData(ev.currentTarget);
-          run(async () => {
-            if (kind === "Taken" && !entry.id && rows.length > 1) {
-              await api("logMedicines", {
-                profileId,
-                localTime: f.get("date"),
-                date: new Date(String(f.get("date"))).toISOString(),
-                items: rows.map((_, i) =>
-                  Object.fromEntries(
-                    fields.Taken.map((k) => [k, f.getAll(k)[i]]),
-                  ),
-                ),
-              });
-              await done();
-              return;
-            }
-            const file = f.get("file") as File | null;
-            const result = await api(
-              entry.chatSource
-                ? "reviewMemory"
-                : profile
-                  ? "profile"
-                  : entry.id
-                    ? "edit"
-                    : "create",
-              {
-                profileId: profile ? entry.id : profileId,
-                id: entry.id,
-                ...additions(f),
-                source: entry.chatSource,
-                version: entry.version,
-                kind,
-                localTime: f.get("date"),
-                date: profile
-                  ? undefined
-                  : new Date(String(f.get("date"))).toISOString(),
-                data: Object.fromEntries(
-                  [...fields[kind], "Medicine use", "Follow-up status"].map(
-                    (k) => [
-                      k,
-                      k === "Follow-up status" &&
-                      data["Follow-up"] === f.get("Follow-up")
-                        ? data[k] || ""
-                        : (f.get(k) ?? ""),
-                    ],
-                  ),
-                ),
-                confirm: f.has("confirm"),
-              },
-              file?.size ? file : undefined,
-            );
-            await done(profile ? result.id : undefined);
-          });
-        }}
-      >
-        {notice}
-        {entry.chatSource && (
-          <div className="notice">
-            <strong>
-              {entry.id
-                ? "Update this existing memory"
-                : "Review a private suggestion"}
-            </strong>
-            <p>{entry.quote}</p>
-            <small>
-              Check every field. Remove anything incorrect or unrelated.{" "}
-              {entry.id
-                ? "Saving replaces this note and removes its previous version from existing shares."
-                : ""}
-            </small>
-          </div>
-        )}
-        {kind === "Memory" && (
-          <p>
-            Review your note before saving. Include only what you want the
-            assistant to remember. Severity is optional (0–10). Set a follow-up
-            date for a dashboard reminder. This note stays until deleted, even
-            if you delete the chat.
-          </p>
-        )}
+      <div className={review ? "documentReview" : ""}>
         {review && (
-          <div className="panel bg-amber-50">
-            <strong>
-              Unverified • Check every field against the original.
-            </strong>
-            <p>
-              {data.Uncertainty || "Empty fields may be unreadable or missing."}
-            </p>
-            <details>
+          <div className="originalPane">
+            <details open>
               <summary>Original transcription</summary>
-              <p>{data.OCR}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{data.OCR}</p>
             </details>
             <button
               type="button"
               onClick={() =>
-                run(() => api("file", { profileId, id: entry.id }))
+                run(() =>
+                  api("file", {
+                    profileId,
+                    id: entry.id,
+                    version: entry.version,
+                  }),
+                )
               }
             >
               Download original
             </button>
           </div>
         )}
-        {!profile && (
-          <div className="grid2">
-            {!entry.id && !entry.chatSource && (
-              <label>
-                Record type
-                <select
-                  value={kind}
-                  onChange={(e) => {
-                    setManual(false);
-                    choose(e.target.value);
-                  }}
-                >
-                  {kinds.map((k) => (
-                    <option key={k}>{k}</option>
+        <form
+          key={kind + entry.status}
+          className="stack mt-5"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            const f = new FormData(ev.currentTarget);
+            run(async () => {
+              if (kind === "Taken" && !entry.id && rows.length > 1) {
+                await api("logMedicines", {
+                  profileId,
+                  localTime: f.get("date"),
+                  date: new Date(String(f.get("date"))).toISOString(),
+                  items: rows.map((_, i) =>
+                    Object.fromEntries(
+                      fields.Taken.map((k) => [k, f.getAll(k)[i]]),
+                    ),
+                  ),
+                });
+                await done();
+                return;
+              }
+              const file = f.get("file") as File | null;
+              const result = await api(
+                entry.chatSource
+                  ? "reviewMemory"
+                  : profile
+                    ? "profile"
+                    : entry.id
+                      ? "edit"
+                      : "create",
+                {
+                  profileId: profile ? entry.id : profileId,
+                  id: entry.id,
+                  ...(entry.reviewProof
+                    ? {
+                        reviewProof: entry.reviewProof,
+                        extraction: entry.extraction,
+                      }
+                    : {}),
+                  ...additions(f),
+                  source: entry.chatSource,
+                  version: entry.version,
+                  kind,
+                  localTime: f.get("date"),
+                  date: profile
+                    ? undefined
+                    : new Date(String(f.get("date"))).toISOString(),
+                  data: Object.fromEntries(
+                    [...fields[kind], "Medicine use", "Follow-up status"].map(
+                      (k) => [
+                        k,
+                        k === "Follow-up status" &&
+                        data["Follow-up"] === f.get("Follow-up")
+                          ? data[k] || ""
+                          : (f.get(k) ?? ""),
+                      ],
+                    ),
+                  ),
+                  confirm: f.has("confirm"),
+                },
+                file?.size ? file : undefined,
+              );
+              await done(profile ? result.id : undefined);
+            });
+          }}
+        >
+          {notice}
+          {entry.chatSource && (
+            <div className="notice">
+              <strong>
+                {entry.id
+                  ? "Update this existing memory"
+                  : "Review a private suggestion"}
+              </strong>
+              <p>{entry.quote}</p>
+              <small>
+                Check every field. Remove anything incorrect or unrelated.{" "}
+                {entry.id
+                  ? "Saving replaces this note and removes its previous version from existing shares."
+                  : ""}
+              </small>
+            </div>
+          )}
+          {kind === "Memory" && (
+            <p>
+              Review your note before saving. Include only what you want the
+              assistant to remember. Severity is optional (0–10). Set a
+              follow-up date for a dashboard reminder. This note stays until
+              deleted, even if you delete the chat.
+            </p>
+          )}
+          {review && (
+            <div className="panel bg-amber-50">
+              {entry.reviewProof && (
+                <details>
+                  <summary>Previously saved details</summary>
+                  <Details data={entry.data} />
+                  {entry.items?.map((item: Data, i: number) => (
+                    <Details key={i} data={item} />
                   ))}
-                </select>
+                </details>
+              )}
+              <p>{data.Review}</p>
+              <strong>
+                Unverified • Check every field against the original.
+              </strong>
+              <p>
+                {data.Uncertainty ||
+                  "Empty fields may be unreadable or missing."}
+              </p>
+            </div>
+          )}
+          {!profile && (
+            <div className="grid2">
+              {!entry.id && !entry.chatSource && (
+                <label>
+                  Record type
+                  <select
+                    value={kind}
+                    onChange={(e) => {
+                      setManual(false);
+                      choose(e.target.value);
+                    }}
+                  >
+                    {kinds.map((k) => (
+                      <option key={k}>{k}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Event date and time
+                <input
+                  required
+                  type="datetime-local"
+                  name="date"
+                  defaultValue={
+                    local(data.Date) ||
+                    local(entry.date) ||
+                    local(new Date().toISOString())
+                  }
+                />
+              </label>
+            </div>
+          )}
+          {kind === "Taken" && !entry.id ? (
+            <>
+              <p>
+                Log medicines you took together, including those taken without a
+                prescription. Each is saved separately for the same date.
+              </p>
+              {rows.map((id, i) => (
+                <section key={id} className="panel stack">
+                  <div className="spread">
+                    <h3>Medicine {i + 1}</h3>
+                    {rows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => update(rows.filter((r) => r !== id))}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <RecordFields kind={kind} data={{}} />
+                </section>
+              ))}
+              <button
+                type="button"
+                disabled={rows.length >= 50}
+                onClick={() => update([...rows, Math.max(...rows) + 1])}
+              >
+                + Add another medicine
+              </button>
+            </>
+          ) : (
+            <RecordFields kind={kind} data={data} />
+          )}
+          <ItemEditor
+            kind={kind}
+            data={data}
+            existing={review ? undefined : entry.items}
+          />
+          {rows.length === 1 && (
+            <VisitSelect visits={visits} kind={kind} entry={entry} />
+          )}
+          {!profile &&
+            !entry.id &&
+            !manual &&
+            !entry.chatSource &&
+            (kind !== "Taken" || rows.length === 1) && (
+              <label>
+                Attach original · {uploadLabel(upload)}
+                <input
+                  type="file"
+                  disabled={!upload.formats.length}
+                  name="file"
+                  accept={upload.formats.join(",")}
+                />
               </label>
             )}
-            <label>
-              Event date and time
-              <input
-                required
-                type="datetime-local"
-                name="date"
-                defaultValue={
-                  local(data.Date) ||
-                  local(entry.date) ||
-                  local(new Date().toISOString())
-                }
-              />
-            </label>
-          </div>
-        )}
-        {kind === "Taken" && !entry.id ? (
-          <>
-            <p>
-              Log medicines you took together, including those taken without a
-              prescription. Each is saved separately for the same date.
-            </p>
-            {rows.map((id, i) => (
-              <section key={id} className="panel stack">
-                <div className="spread">
-                  <h3>Medicine {i + 1}</h3>
-                  {rows.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => update(rows.filter((r) => r !== id))}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-                <RecordFields kind={kind} data={{}} />
-              </section>
-            ))}
-            <button
-              type="button"
-              disabled={rows.length >= 50}
-              onClick={() => update([...rows, Math.max(...rows) + 1])}
-            >
-              + Add another medicine
-            </button>
-          </>
-        ) : (
-          <RecordFields kind={kind} data={data} />
-        )}
-        <ItemEditor kind={kind} data={data} existing={entry.items} />
-        {rows.length === 1 && (
-          <VisitSelect visits={visits} kind={kind} entry={entry} />
-        )}
-        {!profile &&
-          !entry.id &&
-          !manual &&
-          !entry.chatSource &&
-          (kind !== "Taken" || rows.length === 1) && (
-            <label>
-              Attach original · {uploadLabel(upload)}
-              <input
-                type="file"
-                disabled={!upload.formats.length}
-                name="file"
-                accept={upload.formats.join(",")}
-              />
+          {(review || entry.status === "verified") && (
+            <label className="row">
+              <input type="checkbox" name="confirm" required />
+              {entry.reviewProof
+                ? "I understand that this replaces previous corrections and medicine use. "
+                : ""}
+              I checked these details against the original
             </label>
           )}
-        {(review || entry.status === "verified") && (
-          <label className="row">
-            <input type="checkbox" name="confirm" required />I checked these
-            details against the original
-          </label>
-        )}
-        {profile && entry.id && (
-          <p>Saving profile changes revokes active shares for this person.</p>
-        )}
-        <button disabled={busy} className="primary">
-          {review
-            ? "Confirm and save"
-            : kind === "Taken"
-              ? "Save medicines"
-              : "Save " + kind.toLowerCase()}
-        </button>
-      </form>
+          {profile && entry.id && (
+            <p>Saving profile changes revokes active shares for this person.</p>
+          )}
+          <button disabled={busy} className="primary">
+            {review
+              ? "Confirm and save"
+              : kind === "Taken"
+                ? "Save medicines"
+                : "Save " + kind.toLowerCase()}
+          </button>
+        </form>
+      </div>
     </Modal>
   );
 }
@@ -384,6 +420,7 @@ function DocumentUpload({
   done: () => Promise<void>;
   manual: () => void;
 }) {
+  const [groq, allowGroq] = useState(false);
   const [authorized, authorize] = useState(false);
   type Job = { file: File; draft?: Data; error?: string };
   const [jobs, update] = useState<Job[]>([]);
@@ -433,7 +470,12 @@ function DocumentUpload({
           throw Error("File exceeds the upload limit.");
         const result = await api(
           "previewDocument",
-          { profileId, kind, aiConsent: "document-v1" },
+          {
+            profileId,
+            kind,
+            aiConsent: "document-v1",
+            groqConsent: groq ? "document-text-v1" : undefined,
+          },
           prepared,
         );
         if (!cancelled)
@@ -464,7 +506,7 @@ function DocumentUpload({
     return () => {
       cancelled = true;
     };
-  }, [pending, compress, profileId, kind, upload.limit]);
+  }, [pending, compress, profileId, kind, upload.limit, groq]);
   function enqueue(input: HTMLInputElement) {
     const files = Array.from(input.files || []);
     input.value = "";
@@ -518,6 +560,15 @@ function DocumentUpload({
                 />
                 I agree to send these documents, including any personal details,
                 to Gemini for extraction.
+              </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={groq}
+                  onChange={(e) => allowGroq(e.target.checked)}
+                />
+                Optional · Allow Groq to structure transcription text, including
+                personal details, if Gemini fails.
               </label>
               <button type="button" onClick={manual}>
                 Enter manually without AI
@@ -591,142 +642,156 @@ function DocumentUpload({
               </small>
             </>
           )}
-          {file &&
-            image &&
-            (file.type.startsWith("image/") ? (
-              <a href={image} target="_blank" rel="noreferrer">
-                <img
-                  style={{
-                    transform: "rotate(" + rotation + "deg)",
-                    width: "100%",
-                    height: 260,
-                    objectFit: "contain",
-                    maxWidth: rotation % 180 ? 260 : 500,
-                  }}
-                  className="mx-auto rounded-lg"
-                  src={image}
-                  alt={"Original " + title}
-                />
-                <small>Open full image</small>
-              </a>
-            ) : (
-              <a href={image} target="_blank" rel="noreferrer">
-                View original PDF
-              </a>
-            ))}
-          {notice}
-          {busy && <div role="status">Saving your record…</div>}
-          {file &&
-            !draft &&
-            (current.error ? (
-              <div>
-                <p role="alert">{current.error}</p>
-                <button
-                  onClick={() => update((list) => [{ file }, ...list.slice(1)])}
-                >
-                  Retry extraction
-                </button>
-                {file.size <= upload.limit * 1000000 &&
-                  upload.formats.includes(file.type) && (
+          <div className={draft ? "documentReview" : "stack"}>
+            <div className="originalPane">
+              {file &&
+                image &&
+                (file.type.startsWith("image/") ? (
+                  <a href={image} target="_blank" rel="noreferrer">
+                    <img
+                      style={{
+                        transform: "rotate(" + rotation + "deg)",
+                        width: "100%",
+                        height: 260,
+                        objectFit: "contain",
+                        maxWidth: rotation % 180 ? 260 : 500,
+                      }}
+                      className="mx-auto rounded-lg"
+                      src={image}
+                      alt={"Original " + title}
+                    />
+                    <small>Open full image</small>
+                  </a>
+                ) : (
+                  <a href={image} target="_blank" rel="noreferrer">
+                    View original PDF
+                  </a>
+                ))}
+              {draft && data.OCR && (
+                <details open>
+                  <summary>Compare transcription</summary>
+                  <p style={{ whiteSpace: "pre-wrap" }}>{data.OCR}</p>
+                </details>
+              )}
+            </div>
+            <div className="stack">
+              {notice}
+              {busy && <div role="status">Saving your record…</div>}
+              {file &&
+                !draft &&
+                (current.error ? (
+                  <div>
+                    <p role="alert">{current.error}</p>
                     <button
-                      type="button"
                       onClick={() =>
-                        update((list) => [
-                          { file, draft: { manual: true } },
-                          ...list.slice(1),
-                        ])
+                        update((list) => [{ file }, ...list.slice(1)])
                       }
                     >
-                      Enter manually and keep file
+                      Retry extraction
                     </button>
-                  )}
-              </div>
-            ) : (
-              <div role="status">Extracting details with Gemini…</div>
-            ))}
-          {draft && file && (
-            <form
-              key={jobs.length}
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                run(async () => {
-                  await api(
-                    "addDocument",
-                    {
-                      profileId,
-                      kind,
-                      ...draft,
-                      ...additions(form),
-                      localTime: form.get("date"),
-                      date: new Date(String(form.get("date"))).toISOString(),
-                      data: Object.fromEntries(
-                        [...fields[kind], "Medicine use"].map((key) => [
-                          key,
-                          form.get(key) ?? "",
-                        ]),
-                      ),
-                    },
-                    file,
-                  );
-                  if (jobs.length === 1) await done();
-                  else {
-                    update((list) => list.slice(1));
-                    document.querySelector("dialog[open]")?.scrollTo(0, 0);
-                  }
-                });
-              }}
-            >
-              {draft.manual ? (
-                <h3>Enter details from the original</h3>
-              ) : (
-                <>
-                  <h3>Review extracted details</h3>
-                  <div className="panel bg-amber-50">
-                    <strong>AI draft • Check against the original</strong>
-                    <p>
-                      {data.Uncertainty ||
-                        "Check for missing or misread information."}
-                    </p>
-                    <details>
-                      <summary>Original transcription</summary>
-                      <p>{data.OCR || "Transcription unavailable"}</p>
-                    </details>
+                    {file.size <= upload.limit * 1000000 &&
+                      upload.formats.includes(file.type) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            update((list) => [
+                              { file, draft: { manual: true } },
+                              ...list.slice(1),
+                            ])
+                          }
+                        >
+                          Enter manually and keep file
+                        </button>
+                      )}
                   </div>
-                </>
+                ) : (
+                  <div role="status">Extracting details with Gemini…</div>
+                ))}
+              {draft && file && (
+                <form
+                  key={jobs.length}
+                  className="stack"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const form = new FormData(event.currentTarget);
+                    run(async () => {
+                      await api(
+                        "addDocument",
+                        {
+                          profileId,
+                          kind,
+                          ...draft,
+                          ...additions(form),
+                          localTime: form.get("date"),
+                          date: new Date(
+                            String(form.get("date")),
+                          ).toISOString(),
+                          data: Object.fromEntries(
+                            [...fields[kind], "Medicine use"].map((key) => [
+                              key,
+                              form.get(key) ?? "",
+                            ]),
+                          ),
+                        },
+                        file,
+                      );
+                      if (jobs.length === 1) await done();
+                      else {
+                        update((list) => list.slice(1));
+                        document.querySelector("dialog[open]")?.scrollTo(0, 0);
+                      }
+                    });
+                  }}
+                >
+                  {draft.manual ? (
+                    <h3>Enter details from the original</h3>
+                  ) : (
+                    <>
+                      <h3>Review extracted details</h3>
+                      <strong>{data.Review}</strong>
+                      <div className="panel bg-amber-50">
+                        <strong>AI draft • Check against the original</strong>
+                        <p>
+                          {data.Uncertainty ||
+                            "Check for missing or misread information."}
+                        </p>
+                      </div>
+                    </>
+                  )}
+                  <label>
+                    Document date and time
+                    <input
+                      type="datetime-local"
+                      name="date"
+                      required
+                      defaultValue={date || local(new Date().toISOString())}
+                    />
+                    {!date && (
+                      <small>
+                        Document date unclear. The upload time is shown as a
+                        fallback.
+                      </small>
+                    )}
+                  </label>
+                  <RecordFields kind={kind} data={data} />
+                  <ItemEditor kind={kind} data={data} />
+                  <VisitSelect kind={kind} visits={visits} />
+                  <p>
+                    By clicking Add, you confirm that you reviewed these
+                    details.
+                  </p>
+                  <div className="row">
+                    <button disabled={busy} type="button" onClick={discard}>
+                      Cancel
+                    </button>
+                    <button disabled={busy} className="primary" type="submit">
+                      Add
+                    </button>
+                  </div>
+                </form>
               )}
-              <label>
-                Document date and time
-                <input
-                  type="datetime-local"
-                  name="date"
-                  required
-                  defaultValue={date || local(new Date().toISOString())}
-                />
-                {!date && (
-                  <small>
-                    Document date unclear. The upload time is shown as a
-                    fallback.
-                  </small>
-                )}
-              </label>
-              <RecordFields kind={kind} data={data} />
-              <ItemEditor kind={kind} data={data} />
-              <VisitSelect kind={kind} visits={visits} />
-              <p>
-                By clicking Add, you confirm that you reviewed these details.
-              </p>
-              <div className="row">
-                <button disabled={busy} type="button" onClick={discard}>
-                  Cancel
-                </button>
-                <button disabled={busy} className="primary" type="submit">
-                  Add
-                </button>
-              </div>
-            </form>
-          )}
+            </div>
+          </div>
         </div>
       </Modal>
     </>

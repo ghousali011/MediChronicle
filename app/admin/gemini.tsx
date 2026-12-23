@@ -593,6 +593,30 @@ export default function Gemini({
             </button>
           </div>
         </form>
+        <label>
+          Document structuring and repair
+          <select
+            disabled={busy}
+            value={config.documentModel || ""}
+            onChange={(e) =>
+              save(
+                "configure",
+                { data: { ...config, documentModel: e.target.value } },
+                "Document routing saved",
+              )
+            }
+          >
+            <option value="">Use the document’s Gemini model</option>
+            {config.models.map((m: string) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <p>
+          Lab and Prescription select the image reader. The second model
+          receives transcription text only. Groq fallback requires patient
+          opt-in.
+        </p>
         <p>
           Choose one model per task. Changes save immediately, even during
           cooldown. Requests need an eligible key to run.

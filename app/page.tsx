@@ -736,31 +736,54 @@ export default function Page() {
                     Download original
                   </button>
                 )}
-                {e.mime &&
-                  ["Lab", "Prescription"].includes(e.kind) &&
-                  e.status !== "verified" && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        if (confirm("Send this file to Gemini for extraction?"))
-                          run(async () => {
-                            try {
-                              edit(
-                                await api("extract", {
-                                  id: e.id,
-                                  profileId,
-                                  aiConsent: "document-v1",
-                                }),
-                              );
-                            } finally {
-                              await refresh();
-                            }
+                {e.mime && ["Lab", "Prescription"].includes(e.kind) && (
+                  <details className="panel">
+                    <summary>Reprocess document</summary>
+                    <p>
+                      Preview changes before saving. Check your previous
+                      corrections and any recorded medicine use before replacing
+                      rows.
+                    </p>
+                    <form
+                      className="stack"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        const reuse =
+                          (
+                            event.nativeEvent as SubmitEvent
+                          ).submitter?.getAttribute("value") === "text";
+                        run(async () => {
+                          const result = await api("reprocess", {
+                            profileId,
+                            id: e.id,
+                            version: e.version,
+                            reuse,
+                            aiConsent: "document-v1",
+                            groqConsent: form.has("groq")
+                              ? "document-text-v1"
+                              : undefined,
                           });
+                          edit({ ...e, ...result, status: "unverified" });
+                        });
                       }}
                     >
-                      Extract with AI
-                    </button>
-                  )}
+                      <label className="row">
+                        <input type="checkbox" name="groq" />
+                        Allow Groq fallback for this transcription, including
+                        personal details
+                      </label>
+                      {e.extraction?.OCR && (
+                        <button disabled={busy} value="text">
+                          Reformat saved text with Gemini
+                        </button>
+                      )}
+                      <button disabled={busy} value="image">
+                        Read original again with Gemini
+                      </button>
+                    </form>
+                  </details>
+                )}
                 <button className="danger" onClick={() => erase(e)}>
                   Delete
                 </button>

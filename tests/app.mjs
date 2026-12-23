@@ -894,6 +894,65 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
     },
   );
   await t.test(
+    "formatting repairs omissions and reprocessing is version-bound and preview-only",
+    async () => {
+      const client = session();
+      await register(client, user());
+      const profileId = (await client("home")).profiles[0].id;
+      const doc = { profileId, kind: "Lab" };
+      const file = new File(["%PDF-1.4 repair-document"], "lab.pdf", {
+        type: "application/pdf",
+      });
+      const draft = await client("previewDocument", doc, 200, file);
+      assert.equal(JSON.parse(draft.extraction.Items).length, 2);
+      assert.match(draft.extraction.Review, /Repair/);
+      const initial = {
+        ...doc,
+        date: "2026-01-01",
+        data: { Results: "Reviewed value" },
+      };
+      const saved = await client(
+        "addDocument",
+        { ...initial, ...draft },
+        200,
+        file,
+      );
+      const request = {
+        profileId,
+        id: saved.id,
+        version: saved.version,
+        reuse: true,
+      };
+      await client("reprocess", request, 403);
+      const count = (await admin("overview")).usage.filter(
+        (r) => r.task === "Lab",
+      ).length;
+      const next = await client("reprocess", {
+        ...request,
+        aiConsent: "document-v1",
+      });
+      assert.equal(
+        (await admin("overview")).usage.filter((r) => r.task === "Lab").length,
+        count,
+      );
+      assert.equal(
+        (await client("list", { profileId })).records[0].data.Results,
+        "Reviewed value",
+      );
+      const edit = {
+        ...initial,
+        ...request,
+        ...next,
+        confirm: true,
+        items: JSON.parse(next.extraction.Items),
+      };
+      await client("edit", { ...edit, extraction: { OCR: "forged" } }, 409);
+      assert.equal((await client("edit", edit)).status, "verified");
+      await client("edit", edit, 409);
+      await client("delete", { profileId, id: saved.id });
+    },
+  );
+  await t.test(
     "file-only previews are private and corrections persist only on Add",
     async () => {
       for (const kind of ["Prescription", "Lab"]) {
@@ -984,7 +1043,10 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         data: { Results: "Corrected" },
       });
       assert.equal(saved.status, "verified");
-      assert.equal(saved.extraction.OCR, "Synthetic Sample");
+      assert.equal(
+        saved.extraction.OCR,
+        "Synthetic Sample Lee Hb 14.2 g/dL 12–16",
+      );
       assert.equal(await a("file", { profileId, id }), pdf);
       if (local)
         await t.test(
@@ -1262,6 +1324,32 @@ test("MediChronicle isolated PostgreSQL integration", async (t) => {
         assert.equal(usage[0].task, "Specialty");
         assert.ok(keys.some((k) => k.label.startsWith("groq") && k.cooldown));
         await admin("configure", { data: config });
+        await t.test(
+          "Groq transcription fallback requires separate consent",
+          async () => {
+            const client = session();
+            await register(client, user());
+            const profileId = (await client("home")).profiles[0].id;
+            const file = new File(["%PDF-1.4 groq-document"], "example.pdf", {
+              type: "application/pdf",
+            });
+            const doc = { profileId, kind: "Lab" };
+            const without = await client("previewDocument", doc, 200, file);
+            assert.match(without.extraction.Review, /Partial draft/);
+            assert.equal((await admin("overview")).usage[0].provider, "Gemini");
+            const withConsent = await client(
+              "previewDocument",
+              { ...doc, groqConsent: "document-text-v1" },
+              200,
+              file,
+            );
+            assert.equal(
+              JSON.parse(withConsent.extraction.Items)[0].value,
+              "11",
+            );
+            assert.equal((await admin("overview")).usage[0].provider, "Groq");
+          },
+        );
         const answer = await guest("sharedAsk", {
           ...summaryLink,
           question: "simulate outage",

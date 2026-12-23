@@ -435,3 +435,30 @@ dialog::backdrop {
 .patientShell .dashboardActions button:first-child {grid-column:1/-1}
 .patientShell .dashboardActions button {padding:10px 5px;font-size:13px}
 }
+
+/* Document review */
+.documentReview,.documentReview > *,.reviewRow,.reviewRow .grid2 > * {min-width:0;overflow-wrap:anywhere}
+.originalPane {display:grid;gap:12px;align-content:start}
+.originalPane details {max-height:32dvh;overflow:auto;background:#f0f8f4;border-radius:10px;padding:12px}
+.reviewRows .reviewRow {padding:8px;border:1px solid #d8e7e1;border-radius:10px;margin:6px 0}
+.reviewRow legend {font-size:12px;font-weight:700;color:#176555}
+.reviewRows .printedFlag {background:#fff6df;border-color:#da9c32}
+.reviewRow .grid2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.reviewRow .grid2 label {font-size:12px}
+.reviewRow .grid2 label:first-child {grid-column:1/-1}
+.reviewRow .grid2 :is(input,select) {min-width:0;padding:6px;width:100%;font-size:14px;min-height:36px}
+.reviewRow:not(.expanded) .extraField {display:none}
+.reviewRow .row {margin-top:5px;justify-content:flex-end}
+.reviewRow .row button {padding:4px 8px;min-height:32px;font-size:12px}
+@media(min-width:850px){
+ dialog:has(.reviewRows),dialog:has(.documentReview){width:min(1500px,96vw)}
+ .reviewRow .grid2 {grid-template-columns:2fr 1fr 1fr 1.4fr 1fr}
+ .reviewRow .grid2 label:first-child {grid-column:auto}
+ .reviewRow .grid2 .extraField {order:2}
+ .reviewRow .grid2 .extraField:last-child {grid-column:span 2}
+}
+@media(min-width:1080px){
+ .documentReview {display:grid;grid-template-columns:minmax(300px,34%) minmax(0,1fr);gap:22px;align-items:start}
+ .documentReview .originalPane {position:sticky;top:0}
+ .documentReview .originalPane img {height:40dvh!important}
+}

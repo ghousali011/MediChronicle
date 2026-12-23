@@ -63,6 +63,7 @@ export function ItemEditor({
   const [rows, set] = useState<Row[]>(() =>
     existing?.length ? existing : data.Items ? JSON.parse(data.Items) : [],
   );
+  const [expanded, expand] = useState<number[]>([]);
   const [wholeUse, selectUse] = useState<string>(
     data["Medicine use"] === "See individual medicines"
       ? "Unknown"
@@ -128,8 +129,8 @@ export function ItemEditor({
       ) : (
         <>
           {raw && (
-            <details open>
-              <summary>Check against original lines</summary>
+            <details>
+              <summary>Review draft text</summary>
               <p style={{ whiteSpace: "pre-wrap" }}>{raw}</p>
             </details>
           )}
@@ -143,81 +144,113 @@ export function ItemEditor({
             <button
               type="button"
               onClick={() => {
-                if (
-                  confirm("Discard row edits and return to the original text?")
-                )
+                if (confirm("Discard row edits and return to the draft text?"))
                   set([]);
               }}
             >
-              Use original text instead
+              Use draft text instead
             </button>
           )}
-          {rows.map((row, i) => (
-            <fieldset className="stack line" key={i}>
-              <legend>
-                {lab ? "Test" : "Medicine"} {i + 1}
-              </legend>
-              <div className="grid2">
-                {itemFields(kind).map((k) => {
-                  const label =
-                    k === "name"
-                      ? lab
-                        ? "Test name"
-                        : "Medicine name"
-                      : titles[k] || k[0].toUpperCase() + k.slice(1);
-                  function update(v: string) {
-                    set(rows.map((r, j) => (i === j ? { ...r, [k]: v } : r)));
-                  }
-                  return (
-                    <label key={k}>
-                      {label}
-                      {k === "use" ? (
-                        <select
-                          value={row.use || usage[0]}
-                          onChange={(e) => update(e.target.value)}
-                        >
-                          {usage.map((u) => (
-                            <option key={u}>{u}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          required={k === "name"}
-                          maxLength={2000}
-                          value={row[k] || ""}
-                          type={
-                            ["started", "stopped", "collected"].includes(k) &&
-                            (!row[k] || /^\d{4}-\d\d-\d\d$/.test(row[k]))
-                              ? "date"
-                              : "text"
-                          }
-                          onChange={(e) => update(e.target.value)}
-                        />
-                      )}
-                    </label>
-                  );
-                })}
-              </div>
-              <button
-                className="danger"
-                type="button"
-                onClick={() => {
-                  if (
-                    rows.length === 1 &&
-                    raw &&
-                    !confirm(
-                      "Remove all rows and clear the original text from this draft?",
-                    )
-                  )
-                    return;
-                  if (rows.length === 1) write("");
-                  set(rows.filter((_, j) => i !== j));
-                }}
+          <div className={"reviewRows " + (lab ? "testsGrid" : "medGrid")}>
+            {rows.map((row, i) => (
+              <fieldset
+                className={
+                  "line reviewRow " +
+                  (row.flag?.trim() ? "printedFlag " : "") +
+                  (expanded.includes(i) ? "expanded" : "")
+                }
+                key={i}
               >
-                Remove {noun} {i + 1}
-              </button>
-            </fieldset>
-          ))}
+                <legend>
+                  {lab ? "Test" : "Medicine"} {i + 1}
+                </legend>
+                <div className="grid2">
+                  {itemFields(kind).map((k) => {
+                    const label =
+                      k === "name"
+                        ? lab
+                          ? "Test name"
+                          : "Medicine name"
+                        : titles[k] || k[0].toUpperCase() + k.slice(1);
+                    function update(v: string) {
+                      set(rows.map((r, j) => (i === j ? { ...r, [k]: v } : r)));
+                    }
+                    return (
+                      <label
+                        className={
+                          (lab
+                            ? ["name", "value", "unit", "range", "flag"]
+                            : ["name", "strength", "dose", "frequency", "use"]
+                          ).includes(k)
+                            ? ""
+                            : "extraField"
+                        }
+                        key={k}
+                      >
+                        {label}
+                        {k === "use" ? (
+                          <select
+                            value={row.use || usage[0]}
+                            onChange={(e) => update(e.target.value)}
+                          >
+                            {usage.map((u) => (
+                              <option key={u}>{u}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            required={k === "name"}
+                            maxLength={2000}
+                            value={row[k] || ""}
+                            type={
+                              ["started", "stopped", "collected"].includes(k) &&
+                              (!row[k] || /^\d{4}-\d\d-\d\d$/.test(row[k]))
+                                ? "date"
+                                : "text"
+                            }
+                            onChange={(e) => update(e.target.value)}
+                          />
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    aria-expanded={expanded.includes(i)}
+                    onClick={() =>
+                      expand(
+                        expanded.includes(i)
+                          ? expanded.filter((n) => n !== i)
+                          : [...expanded, i],
+                      )
+                    }
+                  >
+                    {expanded.includes(i) ? "Less" : "Details"}
+                  </button>
+                  <button
+                    className="danger"
+                    type="button"
+                    onClick={() => {
+                      if (
+                        rows.length === 1 &&
+                        raw &&
+                        !confirm(
+                          "Remove all rows and clear the original text from this draft?",
+                        )
+                      )
+                        return;
+                      if (rows.length === 1) write("");
+                      set(rows.filter((_, j) => i !== j));
+                    }}
+                  >
+                    Remove {noun} {i + 1}
+                  </button>
+                </div>
+              </fieldset>
+            ))}
+          </div>
         </>
       )}
       <button type="button" onClick={add}>
